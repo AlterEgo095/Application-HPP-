@@ -53,6 +53,8 @@
     "gen_qr_*.py",
     "calibrate.py",
     "find_heading_pages.py",
-    "update_toc_and_export.py"
+    "update_toc_and_export.py",
+    "scripts/**",
+    "dist/**"
   ]
 }

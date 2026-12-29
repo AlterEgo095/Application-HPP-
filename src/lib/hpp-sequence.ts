@@ -9,12 +9,12 @@
  */
 import { Prisma } from '@prisma/client'
 
-export type SequenceType = 'DEV' | 'CMD' | 'EXP' | 'FAC' | 'REC' | 'QRC' | 'PAY' | 'MSG'
+export type SequenceType = 'DEV' | 'CMD' | 'EXP' | 'FAC' | 'REC' | 'QRC' | 'PAY' | 'MSG' | 'GRP'
 
 /** Mapping type -> modèle Prisma portant la référence numérotée (préfixe intégral). */
 const SEQUENCE_SOURCE: Record<
   SequenceType,
-  { model: 'quoteRequest' | 'quote' | 'order' | 'shipment' | 'invoice' | 'claim' | 'payment' | 'massMessage'; field: string; prefix: string }
+  { model: 'quoteRequest' | 'quote' | 'order' | 'shipment' | 'invoice' | 'claim' | 'payment' | 'massMessage' | 'containerGroup'; field: string; prefix: string }
 > = {
   QRC: { model: 'quoteRequest', field: 'reference', prefix: 'HPP' },
   DEV: { model: 'quote', field: 'number', prefix: 'DEV' },
@@ -24,6 +24,7 @@ const SEQUENCE_SOURCE: Record<
   REC: { model: 'claim', field: 'reference', prefix: 'REC' },
   PAY: { model: 'payment', field: 'reference', prefix: 'PAY' },
   MSG: { model: 'massMessage', field: 'reference', prefix: 'MSG' },
+  GRP: { model: 'containerGroup', field: 'reference', prefix: 'GRP' },
 }
 
 /** Renvoie {seq, year} incrémenté atomiquement. À appeler DANS la transaction métier. */

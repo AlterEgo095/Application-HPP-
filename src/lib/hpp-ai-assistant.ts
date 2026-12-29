@@ -261,3 +261,49 @@ export async function chatAssistant(message: string, context: AssistantContext, 
     return ruleBasedFallback(message, context)
   }
 }
+
+// ---------- Phase 8E-3 — correction / reformulation de texte ----------
+
+const TEXT_TOOLS_MAX = 4000
+
+/** Prompt commun outils texte (correction / reformulation). */
+function textToolSystem(kind: 'correct' | 'rephrase', tone?: string): string {
+  const base =
+    kind === 'correct'
+      ? 'Tu es un correcteur professionnel. Corrige le texte : orthographe, grammaire, ponctuation et clarté. Conserve le sens, la langue et le format. Renvoie UNIQUEMENT le texte corrigé, sans commentaire.'
+      : 'Tu es un rédacteur professionnel. Reformule le texte pour le rendre plus clair et professionnel, sans changer le sens ni les données factuelles. Renvoie UNIQUEMENT le texte reformulé, sans commentaire.'
+  return tone ? `${base} Ton demandé : ${tone}.` : base
+}
+
+async function runTextTool(kind: 'correct' | 'rephrase', text: string, opts: Record<string, unknown> = {}): Promise<{ text: string; fallbackUsed: boolean; iaAvailable: boolean; provider?: string; model?: string }> {
+  const tone = typeof opts.tone === 'string' ? opts.tone : undefined
+  const input = text.trim().slice(0, TEXT_TOOLS_MAX)
+  if (!input) return { text: input, fallbackUsed: true, iaAvailable: false }
+  try {
+    if (!currentLlmProviderName()) throw new Error('HPP_LLM_PROVIDER non configuré')
+    const completion = await completeLlm(
+      [
+        { role: 'system', content: textToolSystem(kind, tone) },
+        { role: 'user', content: input },
+      ],
+      { timeoutMs: 15_000 },
+    )
+    return { text: completion.content.trim() || input, fallbackUsed: false, iaAvailable: true, provider: completion.provider, model: completion.model }
+  } catch (e) {
+    console.error(`pp-ai-assistant] ${kind} LLM indisponible → texte inchangé`, e instanceof Error ? e.message : e)
+    return { text: input, fallbackUsed: true, iaAvailable: false }
+  }
+}
+
+/** Corrige un texte (orthographe/grammaire) via le provider LLM ; fallback = texte inchangé. */
+export async function correctText(text: string, opts: Record<string, unknown> = {}) {
+  const tone = typeof opts.tone === 'string' ? opts.tone : undefined
+  const result = await runTextTool('correct', text, { tone })
+  return result
+}
+
+/** Reformule un texte via le provider LLM ; fallback = texte inchangé. */
+export async function rephraseText(text: string, opts: Record<string, unknown> = {}) {
+  const tone = typeof opts.tone === 'string' ? opts.tone : undefined
+  return runTextTool('rephrase', text, { tone })
+}

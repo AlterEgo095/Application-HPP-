@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    await db.analyticsEvent.create({
+    await (db as unknown as { analyticsEvent: { create: (a: unknown) => Promise<unknown> } }).analyticsEvent.create({
       data: { event, source, target, sid, meta, ts: BigInt(ts) },
     });
     return NextResponse.json({ ok: true, stored: true });
@@ -53,10 +53,20 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET() {
-  // agrégats utiles (sans données personnelles)
-  const total = await db.analyticsEvent.count();
-  const byEventRows = await db.analyticsEvent.groupBy({ by: ['event'], _count: { _all: true } });
-  const bySourceRows = await db.analyticsEvent.groupBy({ by: ['source'], _count: { _all: true } });
+  // agrégats utiles (sans données personnelles) — dégrade proprement si la
+  // table AnalyticsEvent n'existe pas encore (schéma prod sans analytics).
+  const anyDb = db as unknown as {
+    analyticsEvent?: {
+      count: () => Promise<number>
+      groupBy: (a: unknown) => Promise<Array<Record<string, unknown>>>
+    }
+  }
+  if (!anyDb.analyticsEvent) {
+    return NextResponse.json({ total: 0, byEvent: {}, bySource: {} })
+  }
+  const total = await anyDb.analyticsEvent.count();
+  const byEventRows = (await anyDb.analyticsEvent.groupBy({ by: ['event'], _count: { _all: true } })) as Array<{ event: string; _count: { _all: number } }>;
+  const bySourceRows = (await anyDb.analyticsEvent.groupBy({ by: ['source'], _count: { _all: true } })) as Array<{ source: string; _count: { _all: number } }>;
   const byEvent: Record<string, number> = {};
   for (const r of byEventRows) byEvent[r.event] = r._count._all;
   const bySource: Record<string, number> = {};

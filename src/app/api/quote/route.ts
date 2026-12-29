@@ -60,7 +60,7 @@ function clientIp(req: NextRequest): string | null {
   return null;
 }
 
-function makeReference(year: number, id: number): string {
+function makeReference(year: number, id: string): string {
   return `HPP-${year}-${String(id).padStart(4, '0')}`;
 }
 
@@ -117,7 +117,6 @@ export async function POST(req: NextRequest) {
           destination: f.destination || null,
           message: f.message || null,
           consent: true,
-          honeypot: f.company_website || null,
           ip,
           userAgent,
           status: 'new',

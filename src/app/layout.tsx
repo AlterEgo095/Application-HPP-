@@ -15,9 +15,11 @@ const geistMono = Geist_Mono({
 });
 
 // HPP Platform — hpph.net (domaine racine, D1/D24)
+// 8J-fix : hpph.net = APPLICATION. Les mots-clés « destinations/services » appartiennent à la
+// vitrine marketing qr.hpph.net (domaine séparé) — aucune duplication SEO entre les deux domaines.
 const SITE_NAME = "HPP Import-Export — Plateforme";
 const SITE_DESCRIPTION =
-  "HPP Import-Export : intégrateur logistique international reliant la RDC à la Chine, Dubaï, Paris et Bruxelles. Suivi d'expéditions, devis, documents et gestion — clients et équipe HPP, dans une seule application.";
+  "Plateforme HPP Import & Export : espace client (suivi de colis, devis, factures, documents) et espace équipe (CRM, expéditions, conteneurs, gestion) — une seule application sécurisée.";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://hpph.net"),
@@ -27,8 +29,8 @@ export const metadata: Metadata = {
   },
   description: SITE_DESCRIPTION,
   keywords: [
-    "HPP Import-Export", "logistique RDC", "portail client logistique",
-    "importation Chine Dubaï", "fret aérien maritime Kinshasa", "suivi expédition Kinshasa",
+    "HPP Import-Export", "plateforme HPP", "portail client HPP", "espace client logistique",
+    "suivi de colis", "devis", "factures", "espace équipe",
   ],
   authors: [{ name: "HPP Import-Export" }],
   applicationName: "HPP",

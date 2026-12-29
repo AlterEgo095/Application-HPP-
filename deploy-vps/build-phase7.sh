@@ -24,6 +24,6 @@ ls -lh /tmp/hpp-phase7-standalone.tar.gz
 sha256sum /tmp/hpp-phase7-standalone.tar.gz
 
 echo "6. upload"
-VPS_PASS='VR0KdM5UEGhPZEq6mMlq3F0omtbOVm' python3 deploy-vps/sftp_put.py /tmp/hpp-phase7-standalone.tar.gz /tmp/hpp-phase7-standalone.tar.gz
+VPS_PASS="${VPS_PASS:?VPS_PASS requis via env (jamais commité)}" python3 deploy-vps/sftp_put.py /tmp/hpp-phase7-standalone.tar.gz /tmp/hpp-phase7-standalone.tar.gz
 
 echo "OK — déploiement : swap + pm2 restart (voir PHASE_7_NOTES.md §Déploiement)"

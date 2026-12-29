@@ -19,6 +19,9 @@ const eslintConfig = [...nextCoreWebVitals, ...nextTypescript, {
     // React rules
     "react-hooks/exhaustive-deps": "off",
     "react-hooks/purity": "off",
+    // Plugin v7 : monte en erreur le pattern « mounted » de next-themes et les
+    // initialisations async dans les effets (dashboard, portail) — patterns assumés.
+    "react-hooks/set-state-in-effect": "off",
     "react/no-unescaped-entities": "off",
     "react/display-name": "off",
     "react/prop-types": "off",
@@ -44,7 +47,7 @@ const eslintConfig = [...nextCoreWebVitals, ...nextTypescript, {
     "no-useless-escape": "off",
   },
 }, {
-  ignores: ["node_modules/**", ".next/**", ".next-prod/**", ".next-prod-local/**", "out/**", "build/**", "next-env.d.ts", "examples/**", "skills", "*.js", "audit/**", "tests/**", "preview/**", "download/**", '.next-prod-local/**']
+  ignores: ["node_modules/**", ".next/**", ".next-prod/**", ".next-prod-local/**", "out/**", "build/**", "next-env.d.ts", "examples/**", "skills", "*.js", "audit/**", "tests/**", "preview/**", "download/**", "scripts/**", '.next-prod-local/**']
 }];
 
 export default eslintConfig;

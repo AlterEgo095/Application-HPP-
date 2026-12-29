@@ -52,20 +52,55 @@ prompt
 server.log
 # Skills directory
 /skills/
-# HPP — jamais versionner
-/db
-*.db
-*.db-shm
-*.db-wal
-/backups
-/dist
-/upload
-/uploads
-/tool-results
-/.auth
-/.env
-/invoices
-/test-results
-/playwright-report
-/logs
+# ---------------------------------------------------------------------------
+# HPP repo hygiene (phase 8J) — code uniquement sur GitHub
+# ---------------------------------------------------------------------------
+# builds / sorties de test
+/.next-prod/
+/.next-prod-*/
+/.vitest/
+/test-results/
+/playwright-report/
+/dist/
 *.tar.gz
+*.tgz
+# données runtime, secrets, sauvegardes (jamais versionnés)
+/db/*.db
+/db/*.db-*
+/db/*.db-wal
+/db/*.db-shm
+/backups/
+/invoices/
+/upload/
+/download/
+/.auth/
+/.zscripts/
+/.initial_snapshot.json
+# livrables documentaires & outillage hors périmètre app
+/agent-ctx/
+/preview/
+/livrables/
+/audit/
+/deploy/
+/build_memo_docx.js
+/build_premium_docx.js
+/calibrate.py
+/find_heading_pages.py
+/update_toc_and_export.py
+/gen_qr_maquette.py
+/gen_qr_production.py
+/cdc_heading_pages.json
+/heading_pages.json
+/vlm_*.json
+/hpp_memo_extracted.txt
+# .env.example est le seul fichier d'env versionné (noms de variables, aucune valeur)
+!.env.example
+# données runtime & artefacts hors app
+/tool-results/
+/uploads/
+/tests/
+/examples/
+/livrables_src/
+/db/*
+!/db/.gitkeep
+/**/.auth/

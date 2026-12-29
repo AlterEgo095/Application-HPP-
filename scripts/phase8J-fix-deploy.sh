@@ -1,0 +1,252 @@
+#!/usr/bin/env bash
+# =============================================================================
+# phase8J-fix-deploy.sh — Correctif 8J : hpph.net/ = point d'entrée application (pas de vitrine)
+# Dérivé de phase8J-deploy.sh (même séquence, backups nommés *-8Jfix, smoke étendu 24 pts).
+# (s'exécute SUR le VPS ; artefact standalone complet + node_modules + nodemailer)
+#
+# Usage :
+#   EXPECTED_SHA='<sha256>' bash phase8J-fix-deploy.sh /tmp/hpp-phase8J-fix-<ts>-standalone.tar.gz
+#
+# Séquence : pré-vol -> backup T0 (mv, instantané) -> extraction + gates ->
+# swap sibling -> HPP_COMMIT=phase8J + pm2 save -> smoke 20 points -> bilan.
+# Toute gate critique échouée = ABORT + rollback automatique (standalone 8I).
+#
+# INVARIANTS : QR scellé 20232949…16a3f6f3 intact · DB inchangée (0 migration)
+#              · PDFs Phase 3 byte-identiques · NVIDIA_API_KEY jamais loggée.
+# =============================================================================
+set -uo pipefail
+set +x
+
+APP_DIR="${APP_DIR:-/opt/HPP-APP}"
+DB_PATH="${DB_PATH:-$APP_DIR/db/custom.db}"
+STANDALONE_DIR="${STANDALONE_DIR:-$APP_DIR/.next/standalone}"
+BACKUP_DIR="${BACKUP_DIR:-/opt/backups/hpp}"
+LOG_DIR="${LOG_DIR:-$APP_DIR/logs}"
+QR_DB="${QR_DB:-/opt/HPP-QR/data/hpp.db}"
+QR_SEAL="${QR_SEAL:-2023294953ac0b0963c493e652d3f7fe361134c51fc7fe17bf60163216a3f6f3}"
+PDF_CHECK="${PDF_CHECK:-$APP_DIR/invoices/2026/0001.pdf}"
+EXPECTED_PRE="${EXPECTED_PRE:-phase8J}"   # prod actuelle = phase8J (design 8J + landing erronée)
+NEW_COMMIT="phase8J"
+BASE="http://127.0.0.1:3008"
+NODE22="/home/aenews/node22/bin/node"
+TS="$(date -u +%Y%m%dT%H%M%SZ)"
+RPT="$LOG_DIR/phase8J-fix-$TS"
+TARBALL="${1:-}"
+EXPECTED_SHA="${EXPECTED_SHA:-}"
+
+[[ -f "$TARBALL" ]] || { echo "ABORT : tarball absent : $TARBALL"; exit 1; }
+[[ -n "$EXPECTED_SHA" ]] || { echo "ABORT : EXPECTED_SHA manquant"; exit 1; }
+mkdir -p "$BACKUP_DIR" "$RPT"
+
+PASS=0; FAIL=0; FAILED_POINTS=""
+info() { echo "[deploy8Jfix] $*"; }
+ok()   { echo "[deploy8Jfix] OK  $*"; }
+warn() { echo "[deploy8Jfix] WARN $*"; }
+die()  { echo "[deploy8Jfix] ABORT : $*" >&2; exit 1; }
+smoke() {
+  local n="$1" label="$2" fn="$3"
+  if "$fn"; then PASS=$((PASS+1)); ok "SMOKE $n/24 $label"
+  else FAIL=$((FAIL+1)); FAILED_POINTS="$FAILED_POINTS $n"; echo "[deploy8Jfix] FAIL SMOKE $n/24 $label"; fi
+  return 0
+}
+
+BACKUP_STANDALONE="$BACKUP_DIR/hpp-standalone-pre8Jfix-$TS"
+DB_BACKUP="$BACKUP_DIR/custom.db-pre-phase8Jfix-$TS"
+
+rollback() {
+  echo "[deploy8Jfix] ROLLBACK — raison : ${ROLLBACK_REASON:-gate échouée}"
+  if [[ -d "$STANDALONE_DIR" && -d "$BACKUP_STANDALONE" ]]; then
+    rm -rf "$STANDALONE_DIR.rollback-$$"
+    mv "$STANDALONE_DIR" "$STANDALONE_DIR.rollback-$$" \
+      && mv "$BACKUP_STANDALONE" "$STANDALONE_DIR" \
+      && ok "standalone 8I restauré (mv)"
+  fi
+  if [[ -f "$DB_BACKUP" ]]; then
+    sqlite3 "$DB_PATH" ".restore '$DB_BACKUP'" 2>/dev/null && ok "DB restaurée" || true
+  fi
+  "$NODE22" -e "
+    const fs=require('fs');const p='$APP_DIR/ecosystem.config.cjs';
+    let s=fs.readFileSync(p,'utf8');
+    s=s.replace(/HPP_COMMIT: '[^']*'/,\"HPP_COMMIT: '$EXPECTED_PRE'\");
+    fs.writeFileSync(p,s);" 2>/dev/null || true
+  HPP_COMMIT="$EXPECTED_PRE" pm2 restart hpp-app --update-env 2>/dev/null || pm2 restart hpp-app || true
+  pm2 save >/dev/null 2>&1 || true
+  sleep 3
+  local c="?"
+  c="$(curl -sf "$BASE/api/health" | jq -r .commit 2>/dev/null || echo '?')"
+  warn "Rollback terminé — health commit : $c (attendu $EXPECTED_PRE)"
+}
+
+# ---------- 1. PRÉ-VOL ----------
+info "=== PRE-VOL ==="
+for c in curl jq sqlite3 sha256sum pm2 tar; do command -v "$c" >/dev/null || die "binaire manquant : $c"; done
+[[ -x "$NODE22" ]] || die "node22 absent : $NODE22"
+ok "binaires OK"
+
+ART_SHA="$(sha256sum "$TARBALL" | cut -d' ' -f1)"
+[[ "$ART_SHA" == "$EXPECTED_SHA" ]] || die "sha256 artefact INVALIDE ($ART_SHA != $EXPECTED_SHA)"
+ok "sha256 artefact vérifié ($EXPECTED_SHA)"
+
+DISK_GB="$(df --output=avail -BG /opt | tail -1 | tr -dc '0-9')"
+[[ "$DISK_GB" -ge 5 ]] || die "disque insuffisant : ${DISK_GB}GB < 5GB"
+ok "disque : ${DISK_GB}GB >= 5GB"
+
+PRE_COMMIT="$(curl -sf "$BASE/api/health" | jq -r .commit 2>/dev/null || echo 'unreachable')"
+[[ "$PRE_COMMIT" == "$EXPECTED_PRE" ]] || die "health actuel = $PRE_COMMIT != $EXPECTED_PRE"
+ok "health pré-déploiement : commit=$PRE_COMMIT"
+
+QR_SHA_BEFORE="$(sha256sum "$QR_DB" | cut -d' ' -f1)"
+[[ "$QR_SHA_BEFORE" == "$QR_SEAL" ]] || die "QR scellé DÉJÀ MODIFIÉ avant déploiement"
+ok "QR scellé AVANT : ${QR_SHA_BEFORE:0:8}…"
+
+ERR_LINES_BEFORE="$(wc -l < "$LOG_DIR/error.log" 2>/dev/null || echo 0)"
+[[ -d "$STANDALONE_DIR" ]] || die "standalone actuel absent"
+ok "standalone actuel présent (phase $PRE_COMMIT) · error.log lignes=$ERR_LINES_BEFORE"
+
+PDF_FILE="$PDF_CHECK"
+[[ -f "$PDF_FILE" ]] || PDF_FILE="$(find /opt/HPP-APP -maxdepth 4 -name '*.pdf' -not -path '*/node_modules/*' 2>/dev/null | head -1)"
+PDF_BASE_SHA="$(sha256sum "$PDF_FILE" 2>/dev/null | cut -d' ' -f1 || true)"
+ok "PDF seal : $PDF_FILE (${PDF_BASE_SHA:0:8}… — invariance avant/après)"
+
+# ---------- 2. BACKUP T0 ----------
+info "=== BACKUP T0 ==="
+rm -rf "$APP_DIR"/.next/standalone.rollback-* "$APP_DIR"/.next/standalone-8Jfix-* 2>/dev/null || true
+sqlite3 "$DB_PATH" ".backup '$DB_BACKUP'" || die "backup DB échoué"
+INTEGRITY="$(sqlite3 "$DB_BACKUP" "PRAGMA integrity_check;" 2>/dev/null || echo '?')"
+[[ "$INTEGRITY" == "ok" ]] || die "integrity_check DB backup : $INTEGRITY"
+ok "DB backup : $DB_BACKUP (integrity ok)"
+mv "$STANDALONE_DIR" "$BACKUP_STANDALONE" || die "mv standalone -> backup échoué"
+ok "standalone 8I déplacé : $BACKUP_STANDALONE"
+
+# ---------- 3. EXTRACTION + SWAP ----------
+info "=== EXTRACTION ==="
+NEW_DIR="$APP_DIR/.next/standalone-8Jfix-$TS"
+mkdir -p "$NEW_DIR"
+tar -xzf "$TARBALL" -C "$NEW_DIR" || { ROLLBACK_REASON="extraction échouée"; rollback; die "extraction tarball échouée"; }
+[[ -f "$NEW_DIR/server.js" ]] || { ROLLBACK_REASON="server.js absent"; mv "$BACKUP_STANDALONE" "$STANDALONE_DIR"; die "server.js absent du tarball"; }
+ok "extraction OK ($(du -sh "$NEW_DIR" | cut -f1))"
+
+info "=== SWAP ==="
+mv "$NEW_DIR" "$STANDALONE_DIR" || { ROLLBACK_REASON="swap échoué"; mv "$BACKUP_STANDALONE" "$STANDALONE_DIR"; die "swap échoué"; }
+"$NODE22" -e "
+  const fs=require('fs');const p='$APP_DIR/ecosystem.config.cjs';
+  let s=fs.readFileSync(p,'utf8');
+  s=s.replace(/HPP_COMMIT: '[^']*'/,\"HPP_COMMIT: '$NEW_COMMIT'\");
+  fs.writeFileSync(p,s);" || warn "patch HPP_COMMIT ecosystem échoué (pm2 --update-env retentera)"
+# Recharge l'env COMPLET de l'ecosystem (jamais affiché) puis restart --update-env.
+"$NODE22" -e "
+  const c=require('$APP_DIR/ecosystem.config.cjs');
+  const a=(c.apps||[]).find(x=>x.name==='hpp-app')||c.apps[0];
+  const env=a.env||{};
+  for (const [k,v] of Object.entries(env)) {
+    if (k==='HPP_COMMIT') continue;
+    process.stdout.write('export '+k+'='+JSON.stringify(String(v))+'\n');
+  }
+" > "$RPT/env.sh" 2>/dev/null || warn "dump env ecosystem échoué"
+[[ -f "$RPT/env.sh" ]] && chmod 600 "$RPT/env.sh"
+[[ "$(grep -c "HPP_COMMIT: '$NEW_COMMIT'" "$APP_DIR/ecosystem.config.cjs")" -eq 1 ]] || warn "injection ecosystem HPP_COMMIT échouée"
+set -a; [[ -f "$RPT/env.sh" ]] && source "$RPT/env.sh"; set +a
+HPP_COMMIT="$NEW_COMMIT" pm2 restart hpp-app --update-env 2>/dev/null || pm2 restart hpp-app || { ROLLBACK_REASON="pm2 restart échoué"; rollback; die "pm2 restart échoué"; }
+rm -f "$RPT/env.sh"
+pm2 save >/dev/null 2>&1 || true
+sleep 4
+COMMIT_NOW="$(curl -sf "$BASE/api/health" | jq -r .commit 2>/dev/null || echo '?')"
+[[ "$COMMIT_NOW" == "$NEW_COMMIT" ]] || { ROLLBACK_REASON="health commit=$COMMIT_NOW != $NEW_COMMIT (env non rechargé)"; rollback; die "health commit=$COMMIT_NOW != $NEW_COMMIT"; }
+ok "swap + pm2 restart effectués (health commit=$COMMIT_NOW)"
+
+# ---------- 4. SMOKE 20 POINTS ----------
+info "=== SMOKE 20 POINTS ==="
+check_1()  { [[ "$(curl -sf "$BASE/api/health" | jq -r .commit 2>/dev/null)" == "$NEW_COMMIT" ]]; }
+check_2()  { [[ "$(curl -sf "$BASE/api/health" | jq -r .db 2>/dev/null)" == "up" ]]; }
+check_3()  { [[ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/")" == "200" ]]; }
+check_4()  { local h; h="$(curl -s "$BASE/")"; grep -q "Espace Client" <<<"$h" && grep -q "Espace Équipe HPP" <<<"$h" && ! grep -q "Dubaï" <<<"$h" && ! grep -q "Demander un devis" <<<"$h"; }
+check_5()  { [[ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/login")" == "200" ]]; }
+check_6()  { [[ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/register")" == "200" ]]; }
+check_7()  { [[ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/services")" == "200" ]]; }
+check_8()  { [[ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/contact")" == "200" ]]; }
+check_9()  { [[ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/legal")" == "200" ]]; }
+check_10() { local c; c="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/gestion/dashboard")"; [[ "$c" == "200" || "$c" == "307" || "$c" == "302" ]]; }
+check_11() { local c; c="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/portail/home")"; [[ "$c" == "200" || "$c" == "307" || "$c" == "302" ]]; }
+check_12() { local c; c="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/gestion/containers")"; [[ "$c" == "200" || "$c" == "307" || "$c" == "302" ]]; }
+check_13() { local c; c="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/gestion/calendar")"; [[ "$c" == "200" || "$c" == "307" || "$c" == "302" ]]; }
+check_14() { local c; c="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/gestion/emails")"; [[ "$c" == "200" || "$c" == "307" || "$c" == "302" ]]; }
+check_15() { local c; c="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/portail/profile/consent")"; [[ "$c" == "200" || "$c" == "307" || "$c" == "302" ]]; }
+check_16() { [[ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/route-inexistante-8j")" == "404" ]]; }
+check_17() { [[ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/favicon-64.png")" == "200" ]]; }
+check_18() { [[ "$(sha256sum "$QR_DB" | cut -d' ' -f1)" == "$QR_SEAL" ]]; }
+check_19() { local d; d="$(wc -l < "$LOG_DIR/error.log" 2>/dev/null || echo 0)"; [[ "$d" -le $((ERR_LINES_BEFORE + 2)) ]]; }
+check_20() { pm2 describe hpp-app 2>/dev/null | grep -q "online"; }
+# --- Points 21-24 (correctif landing) ---
+check_21() { local h; h="$(curl -s "$BASE/")"; grep -q 'href="/login?tab=client"' <<<"$h" && grep -q 'href="/login?tab=staff"' <<<"$h"; }
+check_22() { local h; h="$(curl -s "$BASE/")"; grep -q 'href="https://qr.hpph.net"' <<<"$h" && grep -q "rel=\"noopener noreferrer\"" <<<"$h"; }
+check_23() { local h; h="$(curl -s "$BASE/login?tab=staff")"; grep -q 'aria-selected="true"[^>]*>Équipe HPP' <<<"$h"; }
+check_24() { local h; h="$(curl -s "$BASE/login?tab=client")"; grep -q 'aria-selected="true"[^>]*>Client' <<<"$h"; }
+
+smoke 1  "health commit=phase8J"        check_1
+smoke 2  "health db=up"                 check_2
+smoke 3  "/ 200"                        check_3
+smoke 4  "/ = page d entrée (0 marketing)" check_4
+smoke 5  "/login 200"                   check_5
+smoke 6  "/register 200"                check_6
+smoke 7  "/services 200"                check_7
+smoke 8  "/contact 200"                 check_8
+smoke 9  "/legal 200"                   check_9
+smoke 10 "/gestion/dashboard"           check_10
+smoke 11 "/portail/home"                check_11
+smoke 12 "/gestion/containers"          check_12
+smoke 13 "/gestion/calendar"            check_13
+smoke 14 "/gestion/emails"              check_14
+smoke 15 "/portail/profile/consent"     check_15
+smoke 16 "404 custom"                   check_16
+smoke 17 "favicon-64 200"               check_17
+smoke 18 "QR scellé intact"             check_18
+smoke 19 "error.log stable"             check_19
+smoke 20 "hpp-app online"               check_20
+smoke 21 "/ cartes Client+Équipe → /login?tab=" check_21
+smoke 22 "/ lien qr.hpph.net (noopener)" check_22
+smoke 23 "/login?tab=staff présélectionné" check_23
+smoke 24 "/login?tab=client présélectionné" check_24
+
+QR_SHA_AFTER="$(sha256sum "$QR_DB" | cut -d' ' -f1)"
+PDF_SHA_AFTER="$(sha256sum "$PDF_FILE" 2>/dev/null | cut -d' ' -f1 || true)"
+
+# ---------- 5. BILAN ----------
+echo ""
+info "=== BILAN ==="
+info "SMOKE : $PASS/24 PASS · $FAIL FAIL ($FAILED_POINTS)"
+info "QR scellé AVANT : $QR_SHA_BEFORE"
+info "QR scellé APRÈS : $QR_SHA_AFTER"
+[[ "$QR_SHA_AFTER" == "$QR_SEAL" ]] || warn "QR scellé MODIFIÉ !"
+[[ "$PDF_SHA_AFTER" == "$PDF_BASE_SHA" ]] || warn "PDF modifié !"
+info "Rapport : $RPT"
+
+CRITICAL_FAIL=0
+for n in 1 2 3 4 9 16 18 19 20 21 22 23 24; do [[ " $FAILED_POINTS " == *" $n "* ]] && CRITICAL_FAIL=1; done
+if [[ $CRITICAL_FAIL -eq 1 ]]; then
+  ROLLBACK_REASON="smoke critique échoué ($FAILED_POINTS)"
+  rollback
+  echo "[deploy8Jfix] VERDICT : ROLLBACK EFFECTUÉ — prod restaurée en $EXPECTED_PRE"
+  exit 1
+fi
+if [[ $FAIL -gt 4 ]]; then
+  ROLLBACK_REASON="trop d'échecs smoke ($FAIL/20)"
+  rollback
+  echo "[deploy8Jfix] VERDICT : ROLLBACK EFFECTUÉ — prod restaurée en $EXPECTED_PRE"
+  exit 1
+fi
+
+cat > "$BACKUP_DIR/ROLLBACK_8J_FIX.md" <<EOF
+# ROLLBACK phase8J-fix ($TS)
+- Standalone 8I : $BACKUP_STANDALONE
+- DB backup : $DB_BACKUP (integrity ok)
+- Procédure :
+  1) pm2 stop hpp-app
+  2) rm -rf $STANDALONE_DIR && mv $BACKUP_STANDALONE $STANDALONE_DIR
+  3) sqlite3 $DB_PATH ".restore '$DB_BACKUP'"
+  4) sed -i "s/HPP_COMMIT: 'phase8J'/HPP_COMMIT: 'phase8I'/" $APP_DIR/ecosystem.config.cjs
+  5) pm2 restart hpp-app --update-env && pm2 save
+  6) curl -s $BASE/api/health  # attendu phase8I
+EOF
+ok "procédure rollback écrite : $BACKUP_DIR/ROLLBACK_8J_FIX.md"
+echo "[deploy8Jfix] VERDICT : DÉPLOIEMENT phase8J-fix OK ($PASS/24 smoke)"
+exit 0

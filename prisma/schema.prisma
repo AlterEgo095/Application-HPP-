@@ -1,0 +1,1037 @@
+// HPP Platform (hpph.net) — schéma complet
+// 11 modèles métier + modèles satellites (SequenceCounter, PushSubscription,
+// RefreshToken, AuditLog) + Message/MessageThread (Phase 5).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Enumerations (chaine : SQLite n'a pas d'enum natif) ----------
+
+// ---------- Utilisateurs & clients ----------
+
+model User {
+  id                    String               @id @default(cuid())
+  email                 String               @unique
+  passwordHash          String
+  name                  String
+  role                  String // ADMIN | COMMERCIAL | OPERATIONS | CLIENT
+  phone                 String?
+  clientId              String?              @unique
+  tokenVersion          Int                  @default(0)
+  totpSecret            String? // TOTP (obligatoire ADMIN a la 1re connexion)
+  backupCodes           String? // JSON : 6 codes de secours hashes
+  isActive              Boolean              @default(true)
+  // Phase 7.5 (D-P7.5-1) : réutilisation de isActive (pas de doublon `active`)
+  // + traçabilité administrative de désactivation et de dernière connexion.
+  deactivatedAt         DateTime?
+  deactivatedBy         String?
+  deactivationReason    String?
+  lastLoginAt           DateTime?
+  lastLoginIp           String?
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+  client                Client?              @relation(fields: [clientId], references: [id])
+  auditLogs             AuditLog[]           @relation("Actor")
+  pushSubs              PushSubscription[]
+  webauthnCredentials   WebAuthnCredential[]
+  refreshTokens         RefreshToken[]
+  assignedClients       Client[]             @relation("ClientAssignee")
+  archivedClients       Client[]             @relation("ClientArchiver")
+  clientNotes           ClientNote[]
+  createdTags           ClientTag[]
+  assignedFollowUp      FollowUp[]           @relation("FollowUpAssignee")
+  createdFollowUp       FollowUp[]           @relation("FollowUpCreator")
+  mergesDone            ClientMergeLog[]
+  massMessagesSent      MassMessage[]        @relation("MassMessageSender")
+  savedRecipientLists   SavedRecipientList[] @relation("SavedRecipientListCreator")
+  // Phase 8G : notes collaboratives (D-P8G-3/4)
+  noteComments          NoteComment[]        @relation("NoteCommentAuthor")
+  noteReactions         NoteReaction[]       @relation("NoteReactionUser")
+  // Phase 8D : consentements granulaires (D-P8D-1=A) + tracking conditionnel
+  // (D-P8D-2/3/4=A) — collecte UNIQUEMENT si consentement actif, dernière
+  // position seulement (jamais de tracking continu). Colonnes 100% additives.
+  whatsappNumber        String?
+  deviceModel           String?
+  deviceOs              String?
+  lastKnownLocation     String? // JSON {lat, lng, accuracy, at}
+  lastKnownIp           String?
+  // Phase 8D-2 (D-P8D-1..4=A) : compteurs analytics simples — incrémentés au
+  // login UNIQUEMENT si ANALYTICS consenti. Révocation → reset 0/null (purge).
+  analyticsSessionCount Int                  @default(0)
+  analyticsLastActionAt DateTime?
+  consents              UserConsent[]
+
+  @@index([role, isActive])
+  @@index([lastLoginAt])
+}
+
+model Client {
+  id               String           @id @default(cuid())
+  name             String
+  email            String?          @unique
+  phone            String?
+  company          String?
+  address          String?
+  city             String?
+  country          String?
+  nif              String? // D7 : numero identifiant fiscal
+  rccm             String? // D7 : registre commerce
+  cgvAcceptedAt    DateTime? // D7 : acceptation CGV
+  // PENDING -> approbation staff ; ACTIVE ; REJECTED
+  status           String           @default("PENDING")
+  source           String           @default("WEB") // WEB | QR_MIGRATION | STAFF
+  notes            String?
+  assignedToUserId String? // commercial referent (Phase 2)
+  archivedAt       DateTime? // soft delete (Phase 2)
+  archivedBy       String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  // 8F (D-P8F-2) : colonne ADDITIVE nullable — cursor keyset. Maintenue par
+  // triggers SQL (phase8F-migration.sql) : init = createdAt à l'INSERT, refresh
+  // CURRENT_TIMESTAMP à tout UPDATE. NULL = fallback offset (dual-mode).
+  lastActivityAt   DateTime?
+  user             User?
+  assignee         User?            @relation("ClientAssignee", fields: [assignedToUserId], references: [id])
+  archiver         User?            @relation("ClientArchiver", fields: [archivedBy], references: [id])
+  quotes           Quote[]
+  orders           Order[]
+  shipments        Shipment[]
+  documents        Document[]
+  payments         Payment[]
+  invoices         Invoice[]
+  claims           Claim[]
+  notifications    Notification[]
+  threads          MessageThread[]
+  crmNotes         ClientNote[]
+  tags             ClientTag[]
+  followUps        FollowUp[]
+  mergeLogsPrimary ClientMergeLog[] @relation("MergePrimary")
+  mergeLogsSecond  ClientMergeLog[] @relation("MergeSecondary")
+
+  @@index([status])
+  @@index([assignedToUserId])
+  @@index([archivedAt])
+  @@index([name])
+  @@index([lastActivityAt])
+}
+
+// ---------- Pipeline public ----------
+
+model QuoteRequest {
+  id                String         @id @default(cuid())
+  reference         String         @unique // HPP-YYYY-NNNN
+  name              String
+  contact           String
+  email             String?
+  service           String
+  origin            String?
+  destination       String?
+  message           String?
+  consent           Boolean        @default(false)
+  source            String         @default("WEB") // WEB | QR_MIGRATION
+  status            String         @default("NEW") // NEW | TRIAGED | CONVERTED | ARCHIVED
+  duplicateOfId     String?
+  duplicateOf       QuoteRequest?  @relation("QuoteRequestDuplicate", fields: [duplicateOfId], references: [id])
+  duplicates        QuoteRequest[] @relation("QuoteRequestDuplicate")
+  convertedClientId String? // alias convertedToClientId (deviation D-1)
+  convertedAt       DateTime?
+  convertedBy       String?
+  archivedReason    String?
+  ip                String?
+  userAgent         String?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  @@index([duplicateOfId])
+  @@index([convertedClientId])
+  @@index([status, createdAt])
+}
+
+// ---------- Devis / Commandes / Factures / Paiements (Phase 3 — cycle commercial complet) ----------
+// D-P3-6 : champ « numéro » conservé sous le nom `number` (format XXX-YYYY-NNNN inchangé).
+// D-P3-1 : Invoice.number attribué UNIQUEMENT à l'émission ISSUED (aucun trou légal) ;
+//          tant que DRAFT → draftRef interne `DRAFT-<uuid>`.
+
+model Quote {
+  id            String      @id @default(cuid())
+  number        String      @unique // DEV-YYYY-NNNN
+  clientId      String
+  status        String      @default("DRAFT") // DRAFT | SENT | ACCEPTED | REFUSED | EXPIRED | CANCELLED
+  currency      String      @default("USD") // USD | CDF (D4)
+  exchangeRate  Float? // obligatoire si CDF (D-P3-3 : traçabilité)
+  subtotal      Float
+  discount      Float       @default(0)
+  discountType  String? // PERCENT | FIXED
+  taxRate       Float       @default(0) // %
+  taxAmount     Float       @default(0)
+  total         Float
+  notesInternal String? // staff uniquement
+  notesPublic   String? // visibles client + PDF
+  validityDays  Int         @default(30)
+  sentAt        DateTime?
+  acceptedAt    DateTime?
+  acceptedBy    String? // userId staff ou 'CLIENT'
+  refusedAt     DateTime?
+  refusedReason String?
+  cancelledAt   DateTime?
+  cancelledBy   String?
+  cancelReason  String?
+  expiresAt     DateTime?
+  pdfPath       String? // figé après SENT, jamais régénéré
+  pdfHash       String?
+  createdBy     String
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  client        Client      @relation(fields: [clientId], references: [id])
+  lines         QuoteLine[]
+  orders        Order[]
+
+  @@index([status])
+  @@index([clientId])
+  @@index([expiresAt])
+  @@index([currency])
+}
+
+model QuoteLine {
+  id          String @id @default(cuid())
+  quoteId     String
+  quote       Quote  @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  description String
+  quantity    Float
+  unitPrice   Float
+  total       Float // quantity * unitPrice
+  position    Int // ordre d'affichage (nommé `order` dans la spec — conflit avec la relation Order.order)
+
+  @@index([quoteId])
+}
+
+model Order {
+  id            String      @id @default(cuid())
+  number        String      @unique // CMD-YYYY-NNNN
+  clientId      String
+  quoteId       String? // source devis tracé (devis reste ACCEPTED, immuable)
+  quote         Quote?      @relation(fields: [quoteId], references: [id])
+  status        String      @default("PENDING") // PENDING | CONFIRMED | IN_PROGRESS | DELIVERED | CANCELLED
+  currency      String      @default("USD")
+  exchangeRate  Float?
+  subtotal      Float       @default(0)
+  discount      Float       @default(0)
+  discountType  String?
+  taxRate       Float       @default(0)
+  taxAmount     Float       @default(0)
+  total         Float
+  notesInternal String?
+  notesPublic   String?
+  confirmedAt   DateTime?
+  startedAt     DateTime?
+  deliveredAt   DateTime?
+  cancelledAt   DateTime?
+  cancelledBy   String?
+  cancelReason  String?
+  createdBy     String
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  client        Client      @relation(fields: [clientId], references: [id])
+  lines         OrderLine[]
+  shipments     Shipment[] // expéditions liées (Phase 4 — liste dans le détail commande)
+  invoices      Invoice[]
+  payments      Payment[]
+
+  @@index([status])
+  @@index([clientId])
+  @@index([quoteId])
+}
+
+model OrderLine {
+  id          String @id @default(cuid())
+  orderId     String
+  order       Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  description String
+  quantity    Float
+  unitPrice   Float
+  total       Float
+  position    Int // ordre d'affichage (nommé `order` dans la spec — conflit avec la relation Order.order)
+
+  @@index([orderId])
+}
+
+model Invoice {
+  id            String        @id @default(cuid())
+  number        String?       @unique // FAC-YYYY-NNNN — attribué à l'émission ISSUED uniquement (D-P3-1, immuable)
+  draftRef      String?       @unique // DRAFT-<uuid> tant que DRAFT (D-P3-1)
+  clientId      String
+  orderId       String?
+  shipmentId    String?
+  status        String        @default("DRAFT") // DRAFT | ISSUED | VOID (jamais delete — VOID uniquement)
+  currency      String        @default("USD")
+  exchangeRate  Float?
+  subtotal      Float
+  discount      Float         @default(0)
+  discountType  String?
+  taxRate       Float         @default(0)
+  taxAmount     Float         @default(0)
+  total         Float
+  amountPaid    Float         @default(0) // = somme des Payment COMPLETED (jamais modifié sans paiement lié)
+  notesInternal String?
+  notesPublic   String?
+  issuedAt      DateTime? // figé à ISSUED
+  dueAt         DateTime?
+  voidedAt      DateTime?
+  voidedBy      String?
+  voidReason    String? // obligatoire, min 10 chars
+  pdfPath       String? // figé à ISSUED, jamais régénéré (source de vérité légale)
+  pdfHash       String? // sha256 du PDF figé (traçabilité altération)
+  voidPdfPath   String? // PDF VOID séparé avec bandeau ANNULÉE (D-P3-4)
+  createdBy     String
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  client        Client        @relation(fields: [clientId], references: [id])
+  order         Order?        @relation(fields: [orderId], references: [id])
+  shipment      Shipment?     @relation(fields: [shipmentId], references: [id])
+  lines         InvoiceLine[]
+  payments      Payment[]
+
+  @@index([status])
+  @@index([clientId])
+  @@index([orderId])
+  @@index([issuedAt])
+  @@index([dueAt])
+}
+
+model InvoiceLine {
+  id          String  @id @default(cuid())
+  invoiceId   String
+  invoice     Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  description String
+  quantity    Float
+  unitPrice   Float
+  total       Float
+  position    Int // ordre d'affichage (nommé `order` dans la spec — conflit avec la relation Invoice.invoice)
+
+  @@index([invoiceId])
+}
+
+model Payment {
+  id           String    @id @default(cuid())
+  reference    String    @unique // PAY-YYYY-NNNN
+  clientId     String
+  invoiceId    String?
+  invoice      Invoice?  @relation(fields: [invoiceId], references: [id])
+  orderId      String?
+  order        Order?    @relation(fields: [orderId], references: [id])
+  amount       Float
+  currency     String    @default("USD") // = devise de la facture liée (D-P3-3)
+  method       String // M_PESA | ORANGE | AIRTEL | VIREMENT | CASH | AUTRE
+  externalRef  String? // réf transaction externe (mobile money, virement) — obligatoire sauf CASH
+  proofPath    String? // uploads/<clientId>/payment/<uuid>.<ext>
+  paidAt       DateTime // date du paiement (max aujourd'hui)
+  status       String    @default("COMPLETED") // COMPLETED | CANCELLED (annulation ADMIN only)
+  cancelledAt  DateTime?
+  cancelledBy  String?
+  cancelReason String? // min 10 chars
+  notes        String?
+  createdBy    String
+  createdAt    DateTime  @default(now())
+  client       Client    @relation(fields: [clientId], references: [id])
+
+  @@index([invoiceId])
+  @@index([orderId])
+  @@index([clientId])
+  @@index([paidAt])
+}
+
+// ---------- Expeditions ----------
+
+model Shipment {
+  id             String          @id @default(cuid())
+  number         String          @unique // EXP-YYYY-NNNN
+  trackingId     String          @unique // code scan interne (genere par l'app)
+  clientId       String
+  orderId        String?
+  origin         String
+  destination    String
+  mode           String          @default("AIR") // AIR | SEA | ROAD | EXPRESS
+  status         String          @default("COLLECTED") // COLLECTED | IN_TRANSIT | CUSTOMS | DELIVERED | CANCELLED
+  carrier        String? // transporteur assigné (Phase 4)
+  trackingNumber String? // numéro externe (DHL, etc.) — optionnel (Phase 4)
+  weight         Float? // kg (Phase 4)
+  dimensions     String? // "LxWxH" cm (Phase 4)
+  description    String? // contenu marchandise (Phase 4)
+  notes          String?
+  collectedAt    DateTime?
+  deliveredAt    DateTime?
+  cancelledAt    DateTime?
+  cancelledBy    String?
+  cancelReason   String?
+  createdBy      String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  client         Client          @relation(fields: [clientId], references: [id])
+  order          Order?          @relation(fields: [orderId], references: [id])
+  events         ShipmentEvent[]
+  documents      Document[]
+  claims         Claim[]
+  invoices       Invoice[]
+  groupMembers   GroupMember[]
+
+  @@index([status])
+  @@index([clientId])
+  @@index([orderId])
+}
+
+model ShipmentEvent {
+  id         String   @id @default(cuid())
+  shipmentId String
+  status     String
+  note       String?
+  location   String? // lieu actuel (Kinshasa, Dubaï...) — Phase 4
+  isPublic   Boolean  @default(true) // visible sur portail client ? — Phase 4
+  actorId    String?
+  createdAt  DateTime @default(now())
+  shipment   Shipment @relation(fields: [shipmentId], references: [id])
+
+  @@index([shipmentId])
+  @@index([createdAt])
+}
+
+// ---------- Documents ----------
+
+model Document {
+  id           String    @id @default(cuid())
+  uuid         String    @unique // nom physique : uploads/<clientId>/<docType>/<uuid>.<ext>
+  clientId     String
+  shipmentId   String?
+  orderId      String? // lien commande (Phase 4)
+  invoiceId    String? // lien facture (Phase 4)
+  claimId      String? // lien réclamation (Phase 5)
+  messageId    String? // lien message (Phase 6.5 : pièces jointes chat)
+  docType      String    @default("OTHER") // QUOTE_PDF | INVOICE_PDF | RECEIPT | BILL_OF_LADING | AWB | CUSTOMS | MESSAGE_ATTACHMENT | OTHER
+  title        String?
+  path         String
+  mimeType     String
+  sizeBytes    Int
+  isInternal   Boolean   @default(false) // jamais visible du client si true
+  uploadedById String?
+  archivedAt   DateTime? // soft delete (Phase 4) — jamais de hard delete
+  createdAt    DateTime  @default(now())
+  client       Client    @relation(fields: [clientId], references: [id])
+  shipment     Shipment? @relation(fields: [shipmentId], references: [id])
+  message      Message?  @relation("MessageAttachments", fields: [messageId], references: [id])
+
+  @@index([messageId])
+}
+
+// ---------- Phase 6.5 : WebAuthn / biométrie ----------
+
+/// Clé biométrique (Face ID / empreinte) enregistrée pour un user.
+model WebAuthnCredential {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id])
+  credentialId String    @unique // base64url
+  publicKey    String // base64 (EC2 COSE)
+  counter      Int       @default(0) // anti-replay : incrémenté à chaque assertion
+  transports   String? // CSV : internal,hybrid,ble,nfc,usb
+  deviceName   String? // libellé lisible (user agent simplifié)
+  lastUsedAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([userId])
+}
+
+/// Challenge WebAuthn éphémère (usage unique, TTL 5 min) — JAMAIS côté client.
+model WebAuthnChallenge {
+  id        String    @id @default(cuid())
+  challenge String    @unique
+  userId    String? // register : user de session ; login : user identifié par email
+  scope     String    @default("REGISTER") // REGISTER | LOGIN
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([expiresAt])
+}
+
+// ---------- Reclamations / Notifications / Messages ----------
+
+model Claim {
+  id          String          @id @default(cuid())
+  reference   String          @unique // REC-YYYY-NNNN
+  clientId    String
+  shipmentId  String?
+  invoiceId   String? // lien facture (Phase 5)
+  type        String          @default("OTHER") // DAMAGE | DELAY | LOST | WRONG_ITEM | BILLING | OTHER (Phase 5)
+  subject     String
+  description String
+  status      String          @default("OPEN") // OPEN | IN_REVIEW | RESOLVED | REJECTED | CLOSED
+  resolution  String?
+  resolvedAt  DateTime? // Phase 5
+  resolvedBy  String? // userId staff (Phase 5)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  client      Client          @relation(fields: [clientId], references: [id])
+  shipment    Shipment?       @relation(fields: [shipmentId], references: [id])
+  threads     MessageThread[] // threads de messages liés à cette réclamation (Phase 5)
+
+  @@index([status])
+  @@index([clientId])
+  @@index([shipmentId])
+}
+
+model Notification {
+  id             String    @id @default(cuid())
+  userId         String?
+  clientId       String?
+  type           String // QUOTE_SENT | SHIPMENT_STATUS | INVOICE_ISSUED | ... | EMAIL_QUEUE
+  category       String    @default("SYSTEM") // Phase 8C (D-P8C-1) : SYSTEM | ANNOUNCEMENT | MEETING | INFO | ALERT
+  channel        String    @default("IN_APP") // IN_APP | EMAIL | PUSH
+  title          String
+  body           String
+  meta           String?
+  deliveryStatus String    @default("PENDING") // PENDING | SENT | FAILED (D3 : SMTP differe)
+  readAt         DateTime?
+  createdAt      DateTime  @default(now())
+  client         Client?   @relation(fields: [clientId], references: [id])
+
+  // Phase 8C (D-P8C-7) : index additifs pour filtrage par catégorie + badge non-lus
+  @@index([category, createdAt])
+  @@index([userId, category, readAt])
+}
+
+model MessageThread {
+  id             String    @id @default(cuid())
+  clientId       String
+  subject        String?
+  claimId        String? // thread lié à une réclamation (Phase 5)
+  claim          Claim?    @relation(fields: [claimId], references: [id])
+  lastMessageAt  DateTime  @default(now())
+  unreadByClient Int       @default(0) // Phase 5
+  unreadByStaff  Int       @default(0) // Phase 5
+  archived       Boolean   @default(false) // Phase 5
+  createdBy      String? // userId initiateur (Phase 5)
+  createdAt      DateTime  @default(now())
+  client         Client    @relation(fields: [clientId], references: [id])
+  messages       Message[]
+
+  @@index([clientId])
+  @@index([lastMessageAt])
+  @@index([claimId])
+}
+
+model Message {
+  id          String        @id @default(cuid())
+  threadId    String
+  senderRole  String // CLIENT | STAFF
+  senderId    String
+  body        String
+  readAt      DateTime?
+  createdAt   DateTime      @default(now())
+  thread      MessageThread @relation(fields: [threadId], references: [id])
+  attachments Document[]    @relation("MessageAttachments") // pièces jointes (Phase 6.5)
+}
+
+// ---------- CRM Phase 2 : notes internes ----------
+
+model ClientNote {
+  id         String        @id @default(cuid())
+  clientId   String
+  client     Client        @relation(fields: [clientId], references: [id])
+  authorId   String
+  author     User          @relation(fields: [authorId], references: [id])
+  type       String        @default("NOTE") // NOTE | CALL | EMAIL | MEETING | OTHER
+  content    String
+  pinned     Boolean       @default(false)
+  archivedAt DateTime? // soft delete
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+  comments   NoteComment[] // Phase 8G : fil collaboratif (D-P8G-3)
+
+  @@index([clientId, createdAt])
+  @@index([authorId])
+  @@index([pinned])
+}
+
+// ---------- Phase 8G : notes collaboratives (D-P8G-3/D-P8G-4) ----------
+
+/// Commentaire collaboratif sur une ClientNote (staff only). Contenu avec
+/// mentions @[userId] résolues côté serveur. Soft-delete (archivedAt) — jamais
+/// de hard delete. Édition : auteur only, fenêtre 5 min (contrôle service).
+model NoteComment {
+  id         String         @id @default(cuid())
+  noteId     String
+  note       ClientNote     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  authorId   String
+  author     User           @relation("NoteCommentAuthor", fields: [authorId], references: [id])
+  content    String // texte avec @mentions — sanitizé (sanitizeRichText)
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+  archivedAt DateTime?
+  reactions  NoteReaction[]
+
+  @@index([noteId])
+  @@index([authorId])
+}
+
+/// Réaction emoji sur un commentaire — 5 emojis fixes (D-P8G-4=A) :
+/// 👍 ✅ ⚠️ 🔥 👀. Unique (commentId, emoji, userId) = upsert idempotent.
+model NoteReaction {
+  id        String      @id @default(cuid())
+  commentId String
+  comment   NoteComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  emoji     String
+  userId    String
+  user      User        @relation("NoteReactionUser", fields: [userId], references: [id])
+  createdAt DateTime    @default(now())
+
+  @@unique([commentId, emoji, userId])
+  @@index([commentId])
+}
+
+// ---------- Phase 8G : emails composés in-app (D-P8G-1/D-P8G-6) ----------
+
+/// Email composé par le staff depuis l'app (EmailComposer). MODE DORMANT :
+/// si SMTP non configuré (SMTP_HOST absent) le row reste PENDING (file)
+/// et le cron daily retente (D-P8G-6=A, max 3 retries puis FAILED).
+/// JAMAIS d'envoi automatique — chaque send = action explicite + confirmation.
+/// Audit EMAIL_LOGGED / EMAIL_SENT / EMAIL_FAILED — metadata only (sans body).
+/// attachments = JSON [{name, mimeType, size, documentId?, quoteId?, invoiceId?}]
+/// — PDFs figés uniquement (Quote.pdfPath / Invoice.pdfPath, immuabilité D-P3-4).
+model EmailLog {
+  id          String    @id @default(cuid())
+  from        String
+  to          String
+  cc          String?
+  subject     String
+  body        String // HTML sanitizé (sanitizeRichText DOMPurify) ou texte brut
+  attachments String?
+  status      String    @default("PENDING") // PENDING | SENT | FAILED
+  error       String?
+  retryCount  Int       @default(0)
+  sentBy      String // userId staff (sans FK — traçabilité par audit)
+  sentAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([status, createdAt])
+  @@index([sentBy])
+  @@index([to])
+}
+
+// ---------- CRM Phase 2 : tags / labels ----------
+
+model ClientTag {
+  id        String   @id @default(cuid())
+  clientId  String
+  client    Client   @relation(fields: [clientId], references: [id])
+  tag       String // ex: "VIP", "Importateur", "Mauvais payeur"
+  color     String   @default("#0B5FFF")
+  createdBy String
+  creator   User     @relation(fields: [createdBy], references: [id])
+  createdAt DateTime @default(now())
+
+  @@unique([clientId, tag])
+  @@index([tag])
+}
+
+// ---------- CRM Phase 2 : taches / rappels ----------
+
+model FollowUp {
+  id          String    @id @default(cuid())
+  clientId    String
+  client      Client    @relation(fields: [clientId], references: [id])
+  assigneeId  String
+  assignee    User      @relation("FollowUpAssignee", fields: [assigneeId], references: [id])
+  title       String // ex: "Rappeler pour devis en attente"
+  description String?
+  dueAt       DateTime // echeance
+  status      String    @default("PENDING") // PENDING | DONE | CANCELLED
+  completedAt DateTime?
+  completedBy String?
+  createdBy   String
+  creator     User      @relation("FollowUpCreator", fields: [createdBy], references: [id])
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([clientId])
+  @@index([assigneeId, status])
+  @@index([dueAt])
+}
+
+// ---------- CRM Phase 2 : fusion de clients ----------
+
+model ClientMergeLog {
+  id                String   @id @default(cuid())
+  primaryClientId   String
+  primaryClient     Client   @relation("MergePrimary", fields: [primaryClientId], references: [id])
+  secondaryClientId String
+  secondaryClient   Client   @relation("MergeSecondary", fields: [secondaryClientId], references: [id])
+  mergedBy          String
+  merger            User     @relation(fields: [mergedBy], references: [id])
+  mergedAt          DateTime @default(now())
+  migratedCounts    String // JSON: { quoteRequests: 3, quotes: 5, shipments: 12, ... }
+  reason            String
+
+  @@index([primaryClientId])
+  @@index([secondaryClientId])
+}
+
+// ---------- Satellites ----------
+
+model SequenceCounter {
+  id      String @id @default(cuid())
+  type    String // DEV | CMD | EXP | FAC | REC | QRC
+  year    Int
+  current Int    @default(0)
+
+  @@unique([type, year])
+}
+
+model PushSubscription {
+  id         String   @id @default(cuid())
+  userId     String
+  endpoint   String   @unique
+  p256dh     String
+  auth       String
+  device     String?
+  lastSeenAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id])
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  scope     String // PORTAIL | GESTION
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String?
+  actorRole String?
+  action    String // LOGIN | LOGIN_FAILED | CREATE | UPDATE | DELETE | STATUS | ISSUE | VOID | DOWNLOAD | SCOPE_VIOLATION | ...
+  entity    String
+  entityId  String?
+  meta      String?
+  ip        String?
+  createdAt DateTime @default(now())
+  actor     User?    @relation("Actor", fields: [actorId], references: [id])
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+  // Phase 7.5 (D-P7.5-5) : indexes pour le viewer d'audit global (cursor pagination + filtres)
+  @@index([actorId])
+  @@index([action])
+  @@index([actorId, createdAt])
+}
+
+// ---------- Phase 7.5 : configuration entreprise (GAP-ADMIN-3, résout B-7) ----------
+
+/// Configuration editable par l'ADMIN depuis /gestion/more/settings.
+/// `value` : string (JSON stringifié pour les structures complexes).
+/// Les PDFs déjà émis restent immuables (D-P3-4) : seuls les futurs documents
+/// reflètent les mises à jour.
+model CompanyConfig {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  value       String
+  type        String // STRING | TEXT | NUMBER | BOOLEAN | ENUM
+  category    String // COMPANY | LEGAL | PAYMENT | BRANDING | SYSTEM
+  label       String
+  description String?
+  required    Boolean  @default(false)
+  enumValues  String? // JSON array si type=ENUM
+  validation  String? // regex optionnelle (ex: NIF format RDC)
+  updatedBy   String?
+  updatedAt   DateTime @updatedAt
+
+  @@index([category])
+}
+
+// ---------- Phase 8A : templates de documents + signature + en-têtes ----------
+
+/// Template de document versionné — 1 seul ACTIF par docType (service hpp-document-templates).
+/// Fallback strict : sans template ACTIVE, les PDFs utilisent le rendu historique (Phase 3)
+/// à l'octet près. Les PDFs déjà émis restent immuables (D-P3-4 / interdit 5).
+model DocumentTemplate {
+  id          String   @id @default(cuid())
+  name        String // « Facture standard », « Devis HPP »…
+  docType     String // QUOTE | INVOICE | ANNEX
+  status      String   @default("DRAFT") // DRAFT | ACTIVE | ARCHIVED (jamais hard delete)
+  version     Int      @default(1) // incrémenté à chaque publication
+  layout      String   @default("{}") // JSON : visibilité blocs, couleur, position signature
+  headerHtml  String? // HTML sanitizé (DOMPurify serveur) — bandeau en-tête personnalisé
+  footerHtml  String? // HTML sanitizé (DOMPurify serveur) — lignes de pied additionnelles
+  signatureId String? // DocumentSignature appliquée (sceau sha256 revérifié au rendu)
+  logoUrl     String? // override logo — uniquement fichiers scellés sous uploads/logos/
+  createdBy   String
+  updatedBy   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([docType, status])
+  @@index([status])
+}
+
+/// Signature manuscrite numérisée — JAMAIS supprimée (archivage isActive=false).
+/// Sceau sha256 calculé à l'upload (fichier figé 0444) et revérifié à chaque rendu PDF ;
+/// mismatch ⇒ émission bloquée (SIGNATURE_SEAL_BROKEN).
+model DocumentSignature {
+  id        String   @id @default(cuid())
+  name      String // « Signature Directrice »
+  role      String   @default("DIRECTRICE") // DIRECTRICE | COMMERCIAL | OPERATIONS
+  imagePath String // signatures/<uuid>.png relatif sous uploadsRoot() (figé)
+  imageHash String // sha256 du PNG (sceau)
+  sizeBytes Int      @default(0)
+  widthPx   Int      @default(0)
+  heightPx  Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdBy String
+  createdAt DateTime @default(now())
+
+  @@index([isActive])
+}
+
+/// Bibliothèque d'en-têtes/pieds réutilisables (HTML sanitizé DOMPurify, variables {{...}}).
+/// Les templates COPIENT le HTML au moment de l'enregistrement — les éditions ultérieures
+/// d'un DocumentHeader ne modifient jamais les documents déjà générés.
+model DocumentHeader {
+  id         String   @id @default(cuid())
+  name       String
+  headerHtml String // HTML sanitizé — variables {{company.name}}, {{client.name}}…
+  footerHtml String?
+  isDefault  Boolean  @default(false)
+  createdBy  String
+  createdAt  DateTime @default(now())
+
+  @@index([isDefault])
+}
+
+// ---------- Phase 8B : conteneurs / dépôtage / groupages (D-P8B-1..8) ----------
+
+/// Conteneur physique (ISO 6346). Statuts linéaires PLANNED→IN_TRANSIT→ARRIVED→
+/// CLOSED validés service. Soft-delete NON prévu : un conteneur ne se supprime
+/// pas (référence physique), il se clôt. Jamais de hard delete (interdit global).
+model Container {
+  id         String           @id @default(cuid())
+  number     String           @unique // ISO 6346 : 4 lettres + 7 chiffres
+  seal       String? // plomb
+  size       String           @default("40HC") // 20DV | 40DV | 40HC | LCL
+  carrier    String? // compagnie maritime
+  vessel     String? // navire
+  originPort String? // port de chargement
+  destPort   String? // port de déchargement
+  etdAt      DateTime? // départ prévu
+  etaAt      DateTime? // arrivée prévue
+  status     String           @default("PLANNED")
+  notes      String?
+  createdBy  String
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+  groups     ContainerGroup[]
+
+  @@index([status])
+}
+
+/// Groupe de dépôtage / groupage — référence GRP-YYYY-NNNN (séquence D14 type GRP).
+/// Workflow 6 statuts linéaires (D-P8B-1) ; CLOSED posé par la transition, puis
+/// auto-archive 7j via cron daily (D-P8B-5, soft — archivedAt).
+model ContainerGroup {
+  id          String        @id @default(cuid())
+  reference   String        @unique
+  name        String
+  containerId String?
+  container   Container?    @relation(fields: [containerId], references: [id])
+  type        String        @default("GROUPAGE") // FCL | LCL | GROUPAGE
+  status      String        @default("PLANNED")
+  closedAt    DateTime?
+  archivedAt  DateTime? // auto-archive 7j post-CLOSED (cron daily)
+  notes       String?
+  createdBy   String
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  members     GroupMember[]
+
+  @@index([status])
+  @@index([closedAt, archivedAt])
+}
+
+/// Membre d'un groupage = lien colis ↔ groupe. Unique (groupId, shipmentId) ;
+/// soft-remove (removedAt) — ré-ajout possible. clientVisible = visibilité
+/// connexion portail (D-P8B-4) : le client voit conteneur/groupage si true &&
+/// groupe non archivé. 1 colis dans 1 seul groupe NON-CLOSED (contrôle service).
+model GroupMember {
+  id            String         @id @default(cuid())
+  groupId       String
+  group         ContainerGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  shipmentId    String
+  shipment      Shipment       @relation(fields: [shipmentId], references: [id])
+  clientVisible Boolean        @default(true)
+  addedBy       String
+  addedAt       DateTime       @default(now())
+  removedAt     DateTime?
+
+  @@unique([groupId, shipmentId])
+  @@index([shipmentId])
+}
+
+// ---------- Phase 8F : champs personnalisés CRM (D-P8F-3..5) ----------
+
+/// Définition d'un champ personnalisé — CRUD ADMIN uniquement. Soft-delete
+/// (isActive=false + archivedAt) : les CustomFieldValue existantes sont
+/// CONSERVÉES (audit) — jamais de hard delete (interdit global).
+/// key : slug ^[a-z][a-z0-9_]*$ unique par entityType ; fieldType ∈ 8 types.
+/// Couple (entityType, entityId) flexible — pas de FK entité (D-P8F-5).
+model CustomFieldDefinition {
+  id            String             @id @default(cuid())
+  entityType    String // CLIENT | QUOTE | SHIPMENT | ORDER
+  key           String // slug : "secteur", "taille_entreprise"
+  label         String
+  description   String?
+  fieldType     String // STRING | TEXT | NUMBER | DATE | BOOLEAN | ENUM | MULTI_ENUM | FILE
+  enumValues    String? // JSON array si ENUM / MULTI_ENUM
+  validation    String? // regex optionnelle (STRING / TEXT / ENUM)
+  required      Boolean            @default(false)
+  defaultValue  String?
+  visibleInList Boolean            @default(false) // export CSV + colonnes liste
+  filterable    Boolean            @default(false) // section "Filtres personnalisés"
+  order         Int                @default(0)
+  isActive      Boolean            @default(true)
+  archivedAt    DateTime? // traçabilité soft-delete (isActive=false)
+  createdBy     String
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  values        CustomFieldValue[]
+
+  @@unique([entityType, key])
+  @@index([entityType, isActive])
+}
+
+/// Valeur d'un champ personnalisé pour une entité — value = JSON sérialisé
+/// (string/number/boolean/array). unique (fieldId, entityId) = upsert.
+/// Audit CUSTOM_FIELD_VALUES_UPDATED SANS valeurs (0 PII / secrets).
+model CustomFieldValue {
+  id         String                @id @default(cuid())
+  fieldId    String
+  field      CustomFieldDefinition @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  entityType String
+  entityId   String
+  value      String // JSON sérialisé pour types complexes
+  updatedBy  String
+  updatedAt  DateTime              @updatedAt
+
+  @@unique([fieldId, entityId])
+  @@index([entityType, entityId])
+}
+
+// ---------- Phase 8C : messagerie en masse (D-P8C-1..6) ----------
+
+/// Envoi groupé immutable — référence MSG-YYYY-NNNN (séquence D14).
+/// Aucun hard delete : l'historique est conservé pour l'audit.
+model MassMessage {
+  id             String    @id @default(cuid())
+  reference      String    @unique // MSG-2026-0001
+  category       String // ANNOUNCEMENT | MEETING | INFO | ALERT (D-P8C-1)
+  title          String
+  content        String
+  channels       String // JSON array : ["IN_APP","PUSH","EMAIL"] (D-P8C-3)
+  targetType     String // ALL_CLIENTS | ALL_STAFF | TAG | GROUP | CUSTOM_LIST (D-P8C-2)
+  targetData     String // JSON : { tag?, listId?, clientIds? }
+  meetingAt      DateTime? // Phase 8H-2 : date de réunion si category=MEETING (source calendrier)
+  sentAt         DateTime?
+  sentBy         String?
+  sender         User?     @relation("MassMessageSender", fields: [sentBy], references: [id])
+  recipientCount Int       @default(0) // count figé au send (re-check preview→send)
+  sentCount      Int       @default(0) // notifications réellement créées
+  failedCount    Int       @default(0)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([category, createdAt])
+  @@index([sentBy, sentAt])
+}
+
+/// Liste de diffusion nommée (D-P8C-6) — prépare le terrain Phase 8B (dépôtage).
+/// Soft delete (deletedAt) : jamais de hard delete (interdit global).
+model SavedRecipientList {
+  id          String    @id @default(cuid())
+  name        String // "Importateurs Kinshasa", "VIP 2026"
+  description String?
+  clientIds   String // JSON array de clientIds validés
+  createdBy   String
+  creator     User      @relation("SavedRecipientListCreator", fields: [createdBy], references: [id])
+  deletedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([createdBy])
+}
+
+// ---------- Phase 8E : éditeur riche + templates texte + historique versions ----------
+
+/// Bibliothèque de blocs de texte réutilisables (8E — D-P8E-3 : 5 catégories fixes).
+/// content = HTML sanitizé DOMPurify (whitelist sanitizeTemplateHtml, cap 4000 chars).
+/// Variables {{...}} résolues SERVEUR uniquement au rendu PDF. Soft-delete (archivedAt).
+model TextTemplate {
+  id         String    @id @default(cuid())
+  name       String
+  category   String // CGV | PAYMENT_TERMS | DELIVERY | WARRANTY | LEGAL (5 fixes)
+  content    String // HTML sanitizé — variables {{client.name}}… whitelisted
+  isDefault  Boolean   @default(false)
+  archivedAt DateTime? // soft-delete (archived) — jamais de hard delete
+  createdBy  String
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([category])
+}
+
+/// Historique des champs riches (8E — D-P8E-4 : TTL 10 versions par entité+champ).
+/// Chaque save dont le contenu diffère de la dernière version crée une entrée ;
+/// restaurer crée une NOUVELLE version (jamais de réécriture). Purge cron daily.
+model TextVersion {
+  id         String   @id @default(cuid())
+  entityType String // QUOTE | INVOICE | ORDER | CLIENT_NOTE
+  entityId   String
+  field      String // notesPublic | notesInternal | content
+  content    String // HTML/plain tel que stocké (déjà sanitizé à l'écriture)
+  version    Int // numéro croissant par (entityType, entityId, field)
+  createdBy  String
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+/// Phase 8D (D-P8D-1=A) : consentement granulaire — 4 finalités (DEVICE_INFO |
+/// GEOLOCATION | WHATSAPP | ANALYTICS), révocable à tout moment, versionné,
+/// preuve d'horodatage + IP/UA au moment de la décision. Unique
+/// [userId, consentType] = upsert idempotent (pattern D-P8G-4 réactions).
+/// Révocation → purge des données concernées (async) + filet cron daily
+/// (purgedAt). Refus = aucune perte de service. Pas de pré-cochage.
+model UserConsent {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  consentType String // DEVICE_INFO | GEOLOCATION | WHATSAPP | ANALYTICS
+  granted     Boolean
+  grantedAt   DateTime  @default(now()) // dernière décision (grant OU refus)
+  revokedAt   DateTime?
+  version     String    @default("1.0") // version du texte de consentement
+  ipAddress   String?
+  userAgent   String?
+  purgedAt    DateTime? // purge des données concernées effectuée (filet cron)
+
+  @@unique([userId, consentType])
+  @@index([userId])
+  @@index([granted, revokedAt])
+}

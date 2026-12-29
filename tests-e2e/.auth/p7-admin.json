@@ -1,0 +1,25 @@
+{
+  "cookies": [
+    {
+      "name": "hpp_gestion_session_r",
+      "value": "b7382c5be4b91fa607061a11dd75d1ccb92372732f4b852e390e0f8df03a06b1",
+      "domain": "localhost",
+      "path": "/",
+      "expires": 1800464637.798,
+      "httpOnly": true,
+      "secure": false,
+      "sameSite": "Lax"
+    },
+    {
+      "name": "hpp_gestion_session",
+      "value": "eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiQURNSU4iLCJzY29wZSI6IkdFU1RJT04iLCJ2ZXIiOjAsInN1YiI6ImNteHhpeGxoeTAwMDBubDEydW1zb2RqaDAiLCJpYXQiOjE3OTc4NzI2MzcsImV4cCI6MTc5Nzg3OTgzN30.l1Zo6HerZTNaYKqUzYlxegEbURuJ6ETLB3kdtzZqyJs",
+      "domain": "localhost",
+      "path": "/",
+      "expires": 1797879837.798,
+      "httpOnly": true,
+      "secure": false,
+      "sameSite": "Lax"
+    }
+  ],
+  "origins": []
+}

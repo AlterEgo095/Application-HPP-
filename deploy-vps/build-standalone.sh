@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# =============================================================================
+# build-standalone.sh — packaging standalone HPP (INC-2 / INC-2bis / INC-10-proof)
+# =============================================================================
+# Recrée la procédure éprouvée Phases 2-7 en une seule commande idempotente.
+# Leçons INC-2/2bis/10 appliquées :
+#   1. le chemin des statics est DÉRIVÉ de required-server-files.json
+#      (config.distDir compilé), jamais codé en dur ;
+#   2. purge du dossier parasite .next/ dans le standalone ;
+#   3. copie de public/ (le standalone Next ne l'inclut pas) ;
+#   4. tarball + sha256 imprimés pour le procès-verbal de déploiement.
+#
+# USAGE (racine du projet) :
+#   bash deploy-vps/build-standalone.sh [label]
+#   → HPP_DIST_DIR=.next-prod par défaut (convention Phase 7+, INC-10)
+# Sortie : hpp-<label>-<ts>.tar.gz + sha256 — à uploader via deploy-vps/sftp_put.py
+# =============================================================================
+set -euo pipefail
+
+DIST="${HPP_DIST_DIR:-.next-prod}"
+LABEL="${1:-standalone}"
+cd "$(dirname "$0")/.."
+
+echo "[1/6] Build production (distDir=${DIST})"
+HPP_DIST_DIR="${DIST}" bunx next build
+
+echo "[2/6] Vérification du distDir compilé (leçon INC-2bis : jamais de chemin en dur)"
+BAKED="$(node -e "console.log(require('./${DIST}/required-server-files.json').config.distDir)")"
+echo "    distDir bake = ${BAKED} (attendu ${DIST})"
+if [ "${BAKED}" != "${DIST}" ]; then
+  echo "ERREUR: distDir compilé (${BAKED}) ≠ attendu (${DIST}) — ABANDON." >&2
+  exit 1
+fi
+
+echo "[3/6] Statics → standalone/${BAKED}/static + purge parasite .next/"
+rm -rf "${DIST}/standalone/${BAKED}/static" "${DIST}/standalone/.next"
+mkdir -p "${DIST}/standalone/${BAKED}"
+cp -r "${DIST}/static" "${DIST}/standalone/${BAKED}/static"
+test -d "${DIST}/standalone/${BAKED}/static/chunks" || { echo "ERREUR: chunks absent après copie." >&2; exit 1; }
+
+echo "[4/6] public/ → standalone/public"
+rm -rf "${DIST}/standalone/public"
+cp -r public "${DIST}/standalone/public"
+
+echo "[5/6] Tarball"
+TS="$(date +%Y%m%d-%H%M%S)"
+TAR="hpp-${LABEL}-${TS}.tar.gz"
+tar -czf "${TAR}" -C "${DIST}/standalone" .
+
+echo "[6/6] Empreinte (procès-verbal de déploiement)"
+ls -l "${TAR}"
+sha256sum "${TAR}"
+echo "OK — uploader : VPS_PASS='...' python3 deploy-vps/sftp_put.py ${TAR} /home/aenews/${TAR}"

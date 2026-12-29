@@ -1,0 +1,35 @@
+{
+  "cookies": [
+    {
+      "name": "hpp_gestion_session_r",
+      "value": "0add7bc78a927c5cf532916a1cc9b560afe38ab7eb2165f8689fa095f3eb5ac5",
+      "domain": "localhost",
+      "path": "/",
+      "expires": 1800355009.670128,
+      "httpOnly": true,
+      "secure": false,
+      "sameSite": "Lax"
+    },
+    {
+      "name": "hpp_portail_session",
+      "value": "eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiQ0xJRU5UIiwiY2xpZW50SWQiOiJjbXh2eHAwdDgwMDAzcTloaWg2aDV0bW0yIiwic2NvcGUiOiJQT1JUQUlMIiwidmVyIjowLCJzdWIiOiJjbXh2eHAwd3EwMDA1cTloaW81a3lmZDNqIiwiaWF0IjoxNzk3ODcyNTk4LCJleHAiOjE3OTc4Nzk3OTh9.ojvlHIA-Sm9_valtNxicKIeMTfDR2fT7ODv1Q04SPl8",
+      "domain": "localhost",
+      "path": "/",
+      "expires": 1797879798.553,
+      "httpOnly": true,
+      "secure": false,
+      "sameSite": "Lax"
+    },
+    {
+      "name": "hpp_portail_session_r",
+      "value": "00abd2af72a6fe53a32a725a043622f451830788a75f87ed6ac7b59b7514101d",
+      "domain": "localhost",
+      "path": "/",
+      "expires": 1800464598.553,
+      "httpOnly": true,
+      "secure": false,
+      "sameSite": "Lax"
+    }
+  ],
+  "origins": []
+}

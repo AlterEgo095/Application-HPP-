@@ -1,0 +1,434 @@
+// HPP Platform (hpph.net) — schéma complet
+// 11 modèles métier + modèles satellites (SequenceCounter, PushSubscription,
+// RefreshToken, AuditLog) + Message/MessageThread (Phase 5).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Enumerations (chaine : SQLite n'a pas d'enum natif) ----------
+
+// ---------- Utilisateurs & clients ----------
+
+model User {
+  id               String             @id @default(cuid())
+  email            String             @unique
+  passwordHash     String
+  name             String
+  role             String // ADMIN | COMMERCIAL | OPERATIONS | CLIENT
+  phone            String?
+  clientId         String?            @unique
+  tokenVersion     Int                @default(0)
+  totpSecret       String? // TOTP (obligatoire ADMIN a la 1re connexion)
+  backupCodes      String? // JSON : 6 codes de secours hashes
+  isActive         Boolean            @default(true)
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  client           Client?            @relation(fields: [clientId], references: [id])
+  auditLogs        AuditLog[]         @relation("Actor")
+  pushSubs         PushSubscription[]
+  refreshTokens    RefreshToken[]
+  assignedClients  Client[]           @relation("ClientAssignee")
+  archivedClients  Client[]           @relation("ClientArchiver")
+  clientNotes      ClientNote[]
+  createdTags      ClientTag[]
+  assignedFollowUp FollowUp[]         @relation("FollowUpAssignee")
+  createdFollowUp  FollowUp[]         @relation("FollowUpCreator")
+  mergesDone       ClientMergeLog[]
+}
+
+model Client {
+  id               String          @id @default(cuid())
+  name             String
+  email            String?         @unique
+  phone            String?
+  company          String?
+  address          String?
+  city             String?
+  country          String?
+  nif              String? // D7 : numero identifiant fiscal
+  rccm             String? // D7 : registre commerce
+  cgvAcceptedAt    DateTime? // D7 : acceptation CGV
+  // PENDING -> approbation staff ; ACTIVE ; REJECTED
+  status           String          @default("PENDING")
+  source           String          @default("WEB") // WEB | QR_MIGRATION | STAFF
+  notes            String?
+  assignedToUserId String? // commercial referent (Phase 2)
+  archivedAt       DateTime? // soft delete (Phase 2)
+  archivedBy       String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  user             User?
+  assignee         User?           @relation("ClientAssignee", fields: [assignedToUserId], references: [id])
+  archiver         User?           @relation("ClientArchiver", fields: [archivedBy], references: [id])
+  quotes           Quote[]
+  orders           Order[]
+  shipments        Shipment[]
+  documents        Document[]
+  payments         Payment[]
+  invoices         Invoice[]
+  claims           Claim[]
+  notifications    Notification[]
+  threads          MessageThread[]
+  crmNotes         ClientNote[]
+  tags             ClientTag[]
+  followUps        FollowUp[]
+  mergeLogsPrimary ClientMergeLog[] @relation("MergePrimary")
+  mergeLogsSecond  ClientMergeLog[] @relation("MergeSecondary")
+
+  @@index([status])
+  @@index([assignedToUserId])
+  @@index([archivedAt])
+  @@index([name])
+}
+
+// ---------- Pipeline public ----------
+
+model QuoteRequest {
+  id                String        @id @default(cuid())
+  reference         String        @unique // HPP-YYYY-NNNN
+  name              String
+  contact           String
+  email             String?
+  service           String
+  origin            String?
+  destination       String?
+  message           String?
+  consent           Boolean       @default(false)
+  source            String        @default("WEB") // WEB | QR_MIGRATION
+  status            String        @default("NEW") // NEW | TRIAGED | CONVERTED | ARCHIVED
+  duplicateOfId     String?
+  duplicateOf       QuoteRequest? @relation("QuoteRequestDuplicate", fields: [duplicateOfId], references: [id])
+  duplicates        QuoteRequest[] @relation("QuoteRequestDuplicate")
+  convertedClientId String? // alias convertedToClientId (deviation D-1)
+  convertedAt       DateTime?
+  convertedBy       String?
+  archivedReason    String?
+  ip                String?
+  userAgent         String?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([duplicateOfId])
+  @@index([convertedClientId])
+  @@index([status, createdAt])
+}
+
+// ---------- Devis / Commandes / Factures / Paiements ----------
+
+model Quote {
+  id           String    @id @default(cuid())
+  number       String    @unique // DEV-YYYY-NNNN
+  clientId     String
+  status       String    @default("DRAFT") // DRAFT | SENT | ACCEPTED | REFUSED | EXPIRED
+  currency     String    @default("USD")
+  exchangeRate Float?
+  items        String // JSON [{label, qty, unitPrice}]
+  subtotal     Float
+  total        Float
+  validUntil   DateTime?
+  pdfPath      String?
+  sentAt       DateTime?
+  respondedAt  DateTime?
+  orderId      String?   @unique
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  client       Client    @relation(fields: [clientId], references: [id])
+  order        Order?    @relation(fields: [orderId], references: [id])
+}
+
+model Order {
+  id          String     @id @default(cuid())
+  number      String     @unique // CMD-YYYY-NNNN
+  clientId    String
+  description String
+  status      String     @default("CONFIRMED") // CONFIRMED | IN_PROGRESS | READY | SHIPPED | DELIVERED | CANCELLED
+  currency    String     @default("USD")
+  total       Float
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  client      Client     @relation(fields: [clientId], references: [id])
+  quote       Quote?
+  shipments   Shipment[]
+  invoices    Invoice[]
+}
+
+model Invoice {
+  id           String    @id @default(cuid())
+  number       String    @unique // FAC-YYYY-NNNN (immuable)
+  clientId     String
+  orderId      String?
+  shipmentId   String?
+  status       String    @default("DRAFT") // DRAFT | ISSUED | VOID (jamais delete)
+  voidReason   String?
+  currency     String    @default("USD")
+  exchangeRate Float?
+  items        String // JSON
+  subtotal     Float
+  total        Float
+  amountPaid   Float     @default(0)
+  dueDate      DateTime?
+  pdfPath      String? // fige a ISSUED, jamais regenere
+  issuedAt     DateTime?
+  voidedAt     DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  client       Client    @relation(fields: [clientId], references: [id])
+  order        Order?    @relation(fields: [orderId], references: [id])
+  shipment     Shipment? @relation(fields: [shipmentId], references: [id])
+  payments     Payment[]
+}
+
+model Payment {
+  id           String   @id @default(cuid())
+  clientId     String
+  invoiceId    String?
+  amount       Float
+  currency     String   @default("USD")
+  method       String // MPESA | ORANGE_MONEY | AIRTEL_MONEY | BANK_TRANSFER | CASH | OTHER
+  reference    String?
+  proofPath    String?
+  status       String   @default("PENDING") // PENDING | CONFIRMED | REJECTED
+  recordedById String?
+  createdAt    DateTime @default(now())
+  client       Client   @relation(fields: [clientId], references: [id])
+  invoice      Invoice? @relation(fields: [invoiceId], references: [id])
+}
+
+// ---------- Expeditions ----------
+
+model Shipment {
+  id          String          @id @default(cuid())
+  number      String          @unique // EXP-YYYY-NNNN
+  trackingId  String          @unique // code scan interne (genere par l'app)
+  clientId    String
+  orderId     String?
+  origin      String
+  destination String
+  mode        String          @default("AIR") // AIR | SEA | ROAD | EXPRESS
+  status      String          @default("COLLECTED") // COLLECTED | IN_TRANSIT | CUSTOMS | DELIVERED | CANCELLED
+  notes       String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  client      Client          @relation(fields: [clientId], references: [id])
+  order       Order?          @relation(fields: [orderId], references: [id])
+  events      ShipmentEvent[]
+  documents   Document[]
+  claims      Claim[]
+  invoices    Invoice[]
+}
+
+model ShipmentEvent {
+  id         String   @id @default(cuid())
+  shipmentId String
+  status     String
+  note       String?
+  actorId    String?
+  createdAt  DateTime @default(now())
+  shipment   Shipment @relation(fields: [shipmentId], references: [id])
+}
+
+// ---------- Documents ----------
+
+model Document {
+  id           String    @id @default(cuid())
+  uuid         String    @unique // nom physique : uploads/<clientId>/<docType>/<uuid>.<ext>
+  clientId     String
+  shipmentId   String?
+  docType      String    @default("OTHER") // QUOTE_PDF | INVOICE_PDF | RECEIPT | BILL_OF_LADING | AWB | CUSTOMS | OTHER
+  title        String?
+  path         String
+  mimeType     String
+  sizeBytes    Int
+  isInternal   Boolean   @default(false) // jamais visible du client si true
+  uploadedById String?
+  createdAt    DateTime  @default(now())
+  client       Client    @relation(fields: [clientId], references: [id])
+  shipment     Shipment? @relation(fields: [shipmentId], references: [id])
+}
+
+// ---------- Reclamations / Notifications / Messages ----------
+
+model Claim {
+  id          String    @id @default(cuid())
+  reference   String    @unique // REC-YYYY-NNNN
+  clientId    String
+  shipmentId  String?
+  subject     String
+  description String
+  status      String    @default("OPEN") // OPEN | IN_REVIEW | RESOLVED | REJECTED | CLOSED
+  resolution  String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  client      Client    @relation(fields: [clientId], references: [id])
+  shipment    Shipment? @relation(fields: [shipmentId], references: [id])
+}
+
+model Notification {
+  id             String    @id @default(cuid())
+  userId         String?
+  clientId       String?
+  type           String // QUOTE_SENT | SHIPMENT_STATUS | INVOICE_ISSUED | ... | EMAIL_QUEUE
+  channel        String    @default("IN_APP") // IN_APP | EMAIL | PUSH
+  title          String
+  body           String
+  meta           String?
+  deliveryStatus String    @default("PENDING") // PENDING | SENT | FAILED (D3 : SMTP differe)
+  readAt         DateTime?
+  createdAt      DateTime  @default(now())
+  client         Client?   @relation(fields: [clientId], references: [id])
+}
+
+model MessageThread {
+  id            String    @id @default(cuid())
+  clientId      String
+  subject       String?
+  lastMessageAt DateTime  @default(now())
+  createdAt     DateTime  @default(now())
+  client        Client    @relation(fields: [clientId], references: [id])
+  messages      Message[]
+}
+
+model Message {
+  id         String        @id @default(cuid())
+  threadId   String
+  senderRole String // CLIENT | STAFF
+  senderId   String
+  body       String
+  readAt     DateTime?
+  createdAt  DateTime      @default(now())
+  thread     MessageThread @relation(fields: [threadId], references: [id])
+}
+
+// ---------- CRM Phase 2 : notes internes ----------
+
+model ClientNote {
+  id         String    @id @default(cuid())
+  clientId   String
+  client     Client    @relation(fields: [clientId], references: [id])
+  authorId   String
+  author     User      @relation(fields: [authorId], references: [id])
+  type       String    @default("NOTE") // NOTE | CALL | EMAIL | MEETING | OTHER
+  content    String
+  pinned     Boolean   @default(false)
+  archivedAt DateTime? // soft delete
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([clientId, createdAt])
+  @@index([authorId])
+  @@index([pinned])
+}
+
+// ---------- CRM Phase 2 : tags / labels ----------
+
+model ClientTag {
+  id        String   @id @default(cuid())
+  clientId  String
+  client    Client   @relation(fields: [clientId], references: [id])
+  tag       String // ex: "VIP", "Importateur", "Mauvais payeur"
+  color     String   @default("#0B5FFF")
+  createdBy String
+  creator   User     @relation(fields: [createdBy], references: [id])
+  createdAt DateTime @default(now())
+
+  @@unique([clientId, tag])
+  @@index([tag])
+}
+
+// ---------- CRM Phase 2 : taches / rappels ----------
+
+model FollowUp {
+  id          String    @id @default(cuid())
+  clientId    String
+  client      Client    @relation(fields: [clientId], references: [id])
+  assigneeId  String
+  assignee    User      @relation("FollowUpAssignee", fields: [assigneeId], references: [id])
+  title       String // ex: "Rappeler pour devis en attente"
+  description String?
+  dueAt       DateTime // echeance
+  status      String    @default("PENDING") // PENDING | DONE | CANCELLED
+  completedAt DateTime?
+  completedBy String?
+  createdBy   String
+  creator     User      @relation("FollowUpCreator", fields: [createdBy], references: [id])
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([clientId])
+  @@index([assigneeId, status])
+  @@index([dueAt])
+}
+
+// ---------- CRM Phase 2 : fusion de clients ----------
+
+model ClientMergeLog {
+  id                String   @id @default(cuid())
+  primaryClientId   String
+  primaryClient     Client   @relation("MergePrimary", fields: [primaryClientId], references: [id])
+  secondaryClientId String
+  secondaryClient   Client   @relation("MergeSecondary", fields: [secondaryClientId], references: [id])
+  mergedBy          String
+  merger            User     @relation(fields: [mergedBy], references: [id])
+  mergedAt          DateTime @default(now())
+  migratedCounts    String // JSON: { quoteRequests: 3, quotes: 5, shipments: 12, ... }
+  reason            String
+
+  @@index([primaryClientId])
+  @@index([secondaryClientId])
+}
+
+// ---------- Satellites ----------
+
+model SequenceCounter {
+  id      String @id @default(cuid())
+  type    String // DEV | CMD | EXP | FAC | REC | QRC
+  year    Int
+  current Int    @default(0)
+
+  @@unique([type, year])
+}
+
+model PushSubscription {
+  id         String   @id @default(cuid())
+  userId     String
+  endpoint   String   @unique
+  p256dh     String
+  auth       String
+  device     String?
+  lastSeenAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id])
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  scope     String // PORTAIL | GESTION
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String?
+  actorRole String?
+  action    String // LOGIN | LOGIN_FAILED | CREATE | UPDATE | DELETE | STATUS | ISSUE | VOID | DOWNLOAD | SCOPE_VIOLATION | ...
+  entity    String
+  entityId  String?
+  meta      String?
+  ip        String?
+  createdAt DateTime @default(now())
+  actor     User?    @relation("Actor", fields: [actorId], references: [id])
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+}

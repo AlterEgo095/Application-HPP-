@@ -69,3 +69,32 @@ Priorité : basse (prod phase8J fonctionne, validation smoke en place).
 - VPS_PASS : à faire sous 24 h (fourni en clair dans le chat).
 - NVIDIA_API_KEY : à faire sous 24 h (visible dans ecosystem lors de l'audit — rotation recommandée).
 - GitHub token : révoquer après usage si token personnel.
+
+## 8K-1 (mise à jour 2026-12-29, post-correctif landing) — 40 échecs restants / 6 fichiers
+Suite complète : **1080/1120** (71 fichiers). `cleanup.ts` complété → plus aucun échec « fantôme ».
+Restent, par fonction d'implémentation absente :
+- `ai-assistant-8e.test.ts` (15) : `__resetAiAssistantForTests` · `ai-assistant-8d3.test.ts` (1) : metadata `durationMs`.
+- `fts-cursor-8f.test.ts` (6) : `encodeClientCursor`, triggers `lastActivityAt`.
+- `mailer.test.ts` (8) : `renderEmailTemplate`, `deliverEmailNotification` (+ env SMTP).
+- `rich-text-8e.test.ts` (9) : `looksLikeHtml`, variables `order.reference`/`shipment.*`, `maxLines`.
+- `notes-collab-8g.test.ts` (1).
+Objectif inchangé : 100 % vert sur les 71 fichiers.
+
+## 8K-6 — Lien `/app` mort (pré-existant)
+`(public)/layout.tsx` (footer « Installer l'application ») et `landing/public-header.tsx` (nav
+« Application ») pointent vers `/app`, route inexistante (404). Créer la page (PWA/install) ou retirer le lien.
+
+## 8K-7 — Pages publiques « marketing » résiduelles sur hpph.net
+`/services` (`ServicesGrid`), `/contact` (`QuoteForm` = formulaire de devis public) et le shell
+`(public)` (`PublicHeader` + footer sombre) restent atteignables par URL directe sur hpph.net
+mais plus depuis `/`. Décision direction : déplacer vers qr.hpph.net, alléger en pages
+« fonctionnelles » (contact simple sans devis), ou rediriger.
+
+## 8K-8 — Identifiants de test versionnés
+Les fixtures e2e (`tests-e2e/p7/helpers.ts`, `global-setup.ts`, `helpers-p75.ts`, `21-email-8g.spec.ts`)
+contiennent mots de passe / secrets TOTP de comptes de test. Vérifier qu'ils n'existent pas en prod ;
+si oui, rotation + chargement via env.
+
+## 8K-9 — Playwright : config `use.baseURL` vs `projects[0].use`
+`global-setup.ts` lit `baseURL` dans `projects[0].use` (hérité du `use` racine) — fragile entre
+versions ; lire `config.use.baseURL` avec repli.

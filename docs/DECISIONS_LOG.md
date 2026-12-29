@@ -502,3 +502,36 @@ l'accès admin reste password-only audité d'ici là. Aucun blocage P0/8A.
 **Validation** : smoke prod 20/20 (voir PHASE_8J_SMOKE_MANUAL.md) · health `commit=phase8J` · QR scellé intact avant/après.
 
 **Déploiement** : autorisé et exécuté le 2026-12-29 — phase8J en production.
+
+## D-P8J-6 — hpph.net/ = point d'entrée de l'application (0 duplication de la vitrine)
+
+**Date** : 2026-12-29 (correctif landing)
+
+**Contexte** : la phase 8J a livré une landing marketing sur `hpph.net/` (hero, stats, services,
+destinations, parcours, formulaire de devis) qui dupliquait `qr.hpph.net` et ne contenait aucun
+lien vers `/login` (constat direction : 0 occurrence « connexion/se connecter », 15× « Dubaï »).
+
+**Décision** (règle d'or, non négociable) :
+- `qr.hpph.net` = **vitrine marketing** (application distincte `/opt/HPP-QR`, scellée) — ne pas toucher.
+- `hpph.net` = **application** : `/` est un point d'entrée minimaliste (logo, 2 cartes
+  « Espace Client » / « Espace Équipe HPP » → `/login?tab=client|staff`, lien discret vers la
+  vitrine, footer légal/contact). Redirection automatique si session active.
+- Contenu interdit sur `hpph.net/` : services, hubs, destinations, parcours, formulaire de devis,
+  stats marketing, « pourquoi HPP », partenaires. Les mots-clés SEO destinations restent à la vitrine.
+
+**Application** : `app/page.tsx` réécrit, `(public)/page.tsx` + `hpp-qr-experience.tsx` +
+`landing/landing-view.tsx` supprimés, `/login` lit `?tab=`. Commit `5925587e` · tag `phase8J-fix-landing`
+· sauvegarde pré-corrigé `backup-pre-fix-landing-20261229T215257Z` · déployé (smoke 24/24).
+
+## D-P8J-7 — Hygiène du dépôt et infrastructure de tests (acceptée)
+
+**Date** : 2026-12-29
+
+- Dépendances importées par le code mais non déclarées → ajoutées : `@sentry/nextjs ^11.30.0`,
+  `@tiptap/{react,starter-kit,extension-link,extension-placeholder} ^3.35.3`.
+- `tests-unit/cleanup.ts` complété (tables 8B-8I, ordre des FK) : la DB de test se nettoie
+  désormais quelle que soit l'issue des fichiers précédents ; aucune assertion modifiée.
+- ESLint : `scripts/**` ignoré (outillage CommonJS) et `react-hooks/set-state-in-effect` désactivé
+  (plugin v7 ; patterns « mounted » next-themes et init async dans les effets, assumés).
+- Retirés du versionnage : storageStates `tests-e2e/.auth/*`, mot de passe VPS en dur dans deux
+  scripts (désormais `VPS_PASS` via env). `.gitignore` durci, `.env.example` ajouté, `README.md`.

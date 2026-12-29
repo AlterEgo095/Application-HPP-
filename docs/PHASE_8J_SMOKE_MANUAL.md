@@ -61,3 +61,52 @@ Date : 2026-12-29 · Méthode : automatisé (Playwright/API/SSH) · Cible : prod
 
 ## Verdict
 **GO déploiement — exécuté.** Phase 8J en production sur `hpph.net` (health `commit=phase8J` confirmé en public).
+
+---
+
+# CORRECTIF LANDING hpph.net — VÉRIFICATIONS POST-CORRECTIF (2026-12-29)
+
+Méthode : navigateur réel (Playwright, lecture seule) contre **production** `https://hpph.net` +
+`curl` SSR + SSH VPS. Script : `scripts/shoot-prod-entry.js` (**23/23**, 0 erreur console) ;
+local (dev + sessions réelles) : `scripts/verify-entry-8j.js` (**22/22**). Rapport complet :
+`PHASE_8J_FIX_LANDING_REPORT.md`.
+
+## 5.1 Navigation
+| Point | Résultat |
+| --- | --- |
+| `https://hpph.net/` → page d'entrée avec 2 cartes (Client / Équipe) | ✅ desktop + mobile |
+| Clic « Espace Client » → `/login?tab=client`, onglet Client présélectionné (SSR + client) | ✅ |
+| Clic « Espace Équipe HPP » → `/login?tab=staff`, onglet Équipe présélectionné | ✅ |
+| Lien « Découvrir notre entreprise » → `https://qr.hpph.net/` (nouvel onglet, `noopener noreferrer`) | ✅ |
+| `qr.hpph.net` INCHANGÉ — HTML sha256 `5f06f43c074b60e4533fcaa18f42df09…` (186 092 o) identique avant/après · `hpp-qr` 0 restart · DB scellée `20232949…16a3f6f3` | ✅ |
+| Login admin → `/gestion/dashboard` · Login client → `/portail/home` | ✅ (Playwright 36/36 en local ; pages 200/307 en prod) |
+| Si session active → `hpph.net/` redirige automatiquement (CLIENT → portail, STAFF → gestion) | ✅ vérifié en local avec sessions réelles (register+login API, login staff + TOTP) |
+
+## 5.2 Design
+| Point | Résultat |
+| --- | --- |
+| Dark mode sur la page d'entrée (toggle, fond `rgb(10,14,26)`) | ✅ desktop + mobile |
+| Mobile 390×844 : cartes empilées, logo 72 px, CTA ≥ 44 px, 0 débordement | ✅ |
+| Desktop 1440×900 : 2 colonnes, logo 96 px | ✅ |
+| Palette navy/red respectée · design 8J préservé (login split, panneau brand, dashboard, portail) | ✅ (seuls `page.tsx`, `login/*`, `layout.tsx` (metadata), `globals.css` (.hpp-entry-bg) modifiés) |
+
+## 5.3 Non-régression
+| Point | Résultat |
+| --- | --- |
+| `/login` : split desktop, TOTP, Face ID intacts | ✅ (36/36 Playwright, screenshot prod) |
+| `/gestion/*`, `/portail/*` intacts | ✅ smoke 10-15 (200/307) |
+| `/gestion/assistant` : provider `nvidia` | ✅ env PM2 (`HPP_LLM_PROVIDER=nvidia`, `NVIDIA_API_KEY` présente) · route 401 non auth · *appel LLM live non rejoué en prod* |
+| QR scellé `20232949…16a3f6f3` | ✅ avant/après identique |
+| Bundle `/` 228,8 KB · `/login` 243,2 KB | ✅ ≤ 250 KB |
+| 0 erreur console (prod) · `error.log` 0 ligne · PM2 error log vide | ✅ |
+| `data-testid` préservés | ✅ (aucun retrait) |
+| Vitest 441/441 (cœur 30 fichiers) · Playwright 36/36 | ✅ |
+| TSC 0 · Lint 0 | ✅ |
+| Health `commit=phase8J` · `db=up` | ✅ |
+
+## 6.5 Smoke post-déploiement (24/24)
+1 health commit=phase8J · 2 db=up · 3 `/` 200 · **4 `/` = page d'entrée, 0 marketing** · 5 `/login` 200 ·
+6 `/register` 200 · 7 `/services` 200 · 8 `/contact` 200 · 9 `/legal` 200 · 10-15 pages auth (200/307) ·
+16 404 custom · 17 favicon · 18 QR scellé · 19 error.log stable · 20 hpp-app online ·
+**21 cartes → `/login?tab=`** · **22 lien qr.hpph.net (noopener)** · **23 `/login?tab=staff` présélectionné** ·
+**24 `/login?tab=client` présélectionné**. Rollback : `/opt/backups/hpp/ROLLBACK_8J_FIX.md`.

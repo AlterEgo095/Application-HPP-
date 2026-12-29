@@ -145,7 +145,10 @@ mv "$NEW_DIR" "$STANDALONE_DIR" || { ROLLBACK_REASON="swap échoué"; mv "$BACKU
 " > "$RPT/env.sh" 2>/dev/null || warn "dump env ecosystem échoué"
 [[ -f "$RPT/env.sh" ]] && chmod 600 "$RPT/env.sh"
 [[ "$(grep -c "HPP_COMMIT: '$NEW_COMMIT'" "$APP_DIR/ecosystem.config.cjs")" -eq 1 ]] || warn "injection ecosystem HPP_COMMIT échouée"
-set -a; [[ -f "$RPT/env.sh" ]] && source "$RPT/env.sh"; set +a
+# Recharge AUSSI /opt/HPP-APP/.env (NVIDIA_API_KEY, VAPID, SMTP…) pour que --update-env
+# transmette l'env complet au processus (jamais affiché).
+set -a; [[ -f "$RPT/env.sh" ]] && source "$RPT/env.sh"; [[ -f "$APP_DIR/.env" ]] && source "$APP_DIR/.env"; set +a
+echo "[deploy8Jfix] env chargé : $(env | grep -cE '^(NVIDIA_API_KEY|HPP_VAPID_PRIVATE|HPP_AUTH_SECRET)=')/3 secrets présents dans l'env du restart"
 HPP_COMMIT="$NEW_COMMIT" pm2 restart hpp-app --update-env 2>/dev/null || pm2 restart hpp-app || { ROLLBACK_REASON="pm2 restart échoué"; rollback; die "pm2 restart échoué"; }
 rm -f "$RPT/env.sh"
 pm2 save >/dev/null 2>&1 || true

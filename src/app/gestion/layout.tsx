@@ -1,5 +1,8 @@
+import { redirect } from 'next/navigation'
 import { OfflineBanner } from '@/components/hpp/offline-banner'
 import { GestionNav } from '@/components/hpp/gestion-nav'
+import { getSession } from '@/lib/hpp-auth'
+import { STAFF_ROLES, type StaffRole } from '@/lib/hpp-rbac'
 
 export const metadata = {
   title: "HPP Gestion",
@@ -7,9 +10,19 @@ export const metadata = {
   alternates: { canonical: "/gestion" },
 }
 
-
-/** Shell gestion STAFF — bottom nav + garde (middleware) + bandeau hors-ligne. */
-export default function GestionLayout({ children }: { children: React.ReactNode }) {
+/**
+ * Shell gestion STAFF — bottom nav + bandeau hors-ligne.
+ *
+ * Garde en profondeur (8J-sécurité) : le middleware (edge) valide le JWT + le rôle/scope ;
+ * CE layout Server Component revalide la session côté serveur avec la DB (tokenVersion,
+ * isActive, rôle courant) → une session révoquée/périmée obtient un 307 vers /login,
+ * jamais le shell ni une page de gestion.
+ */
+export default async function GestionLayout({ children }: { children: React.ReactNode }) {
+  const session = await getSession('GESTION')
+  if (!session || !STAFF_ROLES.includes(session.role as StaffRole)) {
+    redirect('/login?tab=staff')
+  }
   return (
     <div className="min-h-screen bg-slate-100 lg:bg-gray-50">
       <div className="lg:pl-64">

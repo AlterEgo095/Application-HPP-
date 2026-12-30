@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # phase8J-fix-deploy.sh — Correctif 8J : hpph.net/ = point d'entrée application (pas de vitrine)
-# Dérivé de phase8J-deploy.sh (même séquence, backups nommés *-8Jfix, smoke étendu 24 pts).
+# Dérivé de phase8J-deploy.sh (même séquence, backups nommés *-8Jfix, smoke étendu 29 pts).
 # (s'exécute SUR le VPS ; artefact standalone complet + node_modules + nodemailer)
 #
 # Usage :
@@ -45,8 +45,8 @@ warn() { echo "[deploy8Jfix] WARN $*"; }
 die()  { echo "[deploy8Jfix] ABORT : $*" >&2; exit 1; }
 smoke() {
   local n="$1" label="$2" fn="$3"
-  if "$fn"; then PASS=$((PASS+1)); ok "SMOKE $n/24 $label"
-  else FAIL=$((FAIL+1)); FAILED_POINTS="$FAILED_POINTS $n"; echo "[deploy8Jfix] FAIL SMOKE $n/24 $label"; fi
+  if "$fn"; then PASS=$((PASS+1)); ok "SMOKE $n/29 $label"
+  else FAIL=$((FAIL+1)); FAILED_POINTS="$FAILED_POINTS $n"; echo "[deploy8Jfix] FAIL SMOKE $n/29 $label"; fi
   return 0
 }
 
@@ -184,6 +184,12 @@ check_21() { local h; h="$(curl -s "$BASE/")"; grep -q 'href="/login?tab=client"
 check_22() { local h; h="$(curl -s "$BASE/")"; grep -q 'href="https://qr.hpph.net"' <<<"$h" && grep -q "rel=\"noopener noreferrer\"" <<<"$h"; }
 check_23() { local h; h="$(curl -s "$BASE/login?tab=staff")"; grep -q 'aria-selected="true"[^>]*>Équipe HPP' <<<"$h"; }
 check_24() { local h; h="$(curl -s "$BASE/login?tab=client")"; grep -q 'aria-selected="true"[^>]*>Client' <<<"$h"; }
+# --- Points 25-29 (8J-sécurité : auth + cache) ---
+check_25() { local c; c="$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$BASE/gestion/dashboard")"; [[ "$c" == 307\ *login* ]]; }
+check_26() { local c; c="$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$BASE/portail/home")"; [[ "$c" == 307\ *login* ]]; }
+check_27() { [[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Accept: application/json' "$BASE/api/gestion/clients")" == "401" ]]; }
+check_28() { [[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Accept: application/json' "$BASE/api/portail/me")" == "401" ]]; }
+check_29() { curl -sI "$BASE/gestion/dashboard" | grep -qi "cache-control:.*no-store" && curl -s "$BASE/sw.js" | grep -q "hpp-sw-v3"; }
 
 smoke 1  "health commit=phase8J"        check_1
 smoke 2  "health db=up"                 check_2
@@ -209,6 +215,11 @@ smoke 21 "/ cartes Client+Équipe → /login?tab=" check_21
 smoke 22 "/ lien qr.hpph.net (noopener)" check_22
 smoke 23 "/login?tab=staff présélectionné" check_23
 smoke 24 "/login?tab=client présélectionné" check_24
+smoke 25 "/gestion/dashboard sans cookie → 307 /login" check_25
+smoke 26 "/portail/home sans cookie → 307 /login" check_26
+smoke 27 "/api/gestion/clients sans cookie → 401" check_27
+smoke 28 "/api/portail/me sans cookie → 401" check_28
+smoke 29 "pages protégées no-store + sw.js v3" check_29
 
 QR_SHA_AFTER="$(sha256sum "$QR_DB" | cut -d' ' -f1)"
 PDF_SHA_AFTER="$(sha256sum "$PDF_FILE" 2>/dev/null | cut -d' ' -f1 || true)"
@@ -216,7 +227,7 @@ PDF_SHA_AFTER="$(sha256sum "$PDF_FILE" 2>/dev/null | cut -d' ' -f1 || true)"
 # ---------- 5. BILAN ----------
 echo ""
 info "=== BILAN ==="
-info "SMOKE : $PASS/24 PASS · $FAIL FAIL ($FAILED_POINTS)"
+info "SMOKE : $PASS/29 PASS · $FAIL FAIL ($FAILED_POINTS)"
 info "QR scellé AVANT : $QR_SHA_BEFORE"
 info "QR scellé APRÈS : $QR_SHA_AFTER"
 [[ "$QR_SHA_AFTER" == "$QR_SEAL" ]] || warn "QR scellé MODIFIÉ !"
@@ -224,7 +235,7 @@ info "QR scellé APRÈS : $QR_SHA_AFTER"
 info "Rapport : $RPT"
 
 CRITICAL_FAIL=0
-for n in 1 2 3 4 9 16 18 19 20 21 22 23 24; do [[ " $FAILED_POINTS " == *" $n "* ]] && CRITICAL_FAIL=1; done
+for n in 1 2 3 4 9 16 18 19 20 21 22 23 24 25 26 27 28 29; do [[ " $FAILED_POINTS " == *" $n "* ]] && CRITICAL_FAIL=1; done
 if [[ $CRITICAL_FAIL -eq 1 ]]; then
   ROLLBACK_REASON="smoke critique échoué ($FAILED_POINTS)"
   rollback
@@ -251,5 +262,5 @@ cat > "$BACKUP_DIR/ROLLBACK_8J_FIX.md" <<EOF
   6) curl -s $BASE/api/health  # attendu phase8I
 EOF
 ok "procédure rollback écrite : $BACKUP_DIR/ROLLBACK_8J_FIX.md"
-echo "[deploy8Jfix] VERDICT : DÉPLOIEMENT phase8J-fix OK ($PASS/24 smoke)"
+echo "[deploy8Jfix] VERDICT : DÉPLOIEMENT phase8J-fix OK ($PASS/29 smoke)"
 exit 0

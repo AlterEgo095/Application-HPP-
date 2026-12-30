@@ -1,10 +1,29 @@
-/* HPP Platform — Service Worker Phase 6.5 (D16/D19 + D18 push).
- * Précaches l'app shell + page hors-ligne ; runtime cache GET mêmes origines
- * (network-first pour les API, stale-while-revalidate pour les assets).
+/* HPP Platform — Service Worker Phase 6.5 (D16/D19 + D18 push) — v3 (8J-sécurité).
+ * Précache l'app shell public ; runtime cache UNIQUEMENT pour les assets statiques
+ * (stale-while-revalidate) et les GET JSON du portail client (network-first, mode hors-ligne D19).
+ *
+ * Règle sécurité (v3) : AUCUN HTML/RSC de page n'est mis en cache — en particulier
+ * /gestion/* et /portail/* — une page rendue pour une session ne doit jamais pouvoir être
+ * resservie par le cache après déconnexion. Déconnexion → purge immédiate de tous les caches.
  * Phase 6.5 : handlers `push` + `notificationclick` (Web Push VAPID, clic → focus/open URL).
  */
-const VERSION = 'hpp-sw-v2'
+const VERSION = 'hpp-sw-v3'
 const SHELL = ['/', '/offline', '/manifest.webmanifest', '/hpp-icon-192.png', '/hpp-icon-512.png']
+
+/** Pages privées et API staff : jamais de cache (ni HTML, ni RSC, ni JSON). */
+function isPrivatePath(pathname) {
+  return (
+    pathname.startsWith('/gestion') ||
+    pathname.startsWith('/portail') ||
+    pathname.startsWith('/api/gestion')
+  )
+}
+
+/** Assets statiques mêmes origine (chunks Next, images, polices, manifest). */
+function isStaticAsset(pathname) {
+  if (pathname.startsWith('/_next/static/')) return true
+  return /\.(?:png|jpe?g|gif|webp|svg|ico|woff2?|ttf|webmanifest)$/.test(pathname)
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -22,12 +41,26 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const { request } = event
-  if (request.method !== 'GET') return
   const url = new URL(request.url)
   if (url.origin !== self.location.origin) return
 
-  // API : network-first, pas de cache POST/401/403
+  // Déconnexion (GET ou POST) → purge immédiate de TOUS les caches : aucune donnée de la
+  // session (pages, JSON) ne survit à une déconnexion sur un appareil partagé.
+  if (/^\/api\/auth\/(?:gestion|portail)\/logout/.test(url.pathname)) {
+    event.waitUntil(caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k)))))
+    return
+  }
+
+  if (request.method !== 'GET') return
+
+  // Pages (navigations HTML, requêtes RSC) et zones privées / API staff : JAMAIS de cache.
+  // Le service worker laisse la requête aller au réseau → le serveur applique 307/401/403.
+  if (request.mode === 'navigate' || isPrivatePath(url.pathname)) return
+
+  // API portail client : network-first, cache des GET JSON uniquement (mode hors-ligne D19).
+  // 401/403/5xx et réponses non-JSON ne sont jamais mises en cache.
   if (url.pathname.startsWith('/api/')) {
+    if (!url.pathname.startsWith('/api/portail/')) return
     event.respondWith(
       fetch(request)
         .then((res) => {
@@ -42,12 +75,13 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // Assets : stale-while-revalidate
+  // Assets statiques uniquement : stale-while-revalidate (jamais de HTML).
+  if (!isStaticAsset(url.pathname)) return
   event.respondWith(
     caches.match(request).then((hit) => {
       const fetching = fetch(request)
         .then((res) => {
-          if (res.ok) {
+          if (res.ok && res.type !== 'opaqueredirect') {
             const copy = res.clone()
             caches.open(VERSION).then((c) => c.put(request, copy))
           }

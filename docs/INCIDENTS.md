@@ -313,3 +313,16 @@ Smoke post-fix : hpph.net 200, qr.hpph.net 200, hpp-qr 0 restart, sha256 DB QR i
 - **Leçon** : un audit d'auth doit inclure les **caches clients** (service worker, HTTP cache,
   IndexedDB) et pas seulement les réponses serveur ; toute stratégie de cache doit exclure par
   défaut les espaces authentifiés.
+
+## INC-8J-SEC-2 — Assets statiques absents du déploiement (page déstylée en prod)
+
+- **Date** : 2026-12-30 · **Sévérité** : critique (site principal) · **Statut** : résolu (prod, fix2d).
+- **Symptôme** : hpph.net/ en Times serif, boutons natifs, pas d'hydratation (13/17 assets 404).
+- **Cause** : tarball construit avec `next build` direct (0 fichier `next-prod/static/`) au lieu de
+  `build-standalone.sh` ; cache Cloudflare `immutable` a masqué 4 URLs.
+- **Correctif** : rebuild canonique + **garde artefact** (static < 50 fichiers → ABANDON) + smoke 30/31
+  (complétude assets) + **step 4b** (closure jsdom copiée — 500 « lru-cache » découvert pendant
+  l'auto-vérification, reproduit : `POST text-templates` 500 → 201 sanitisé).
+- **Leçon** : aucun déploiement sans le pipeline canonique `build-standalone.sh` ; le smoke doit
+  vérifier les assets réellement référencés par le HTML servi ; vérifier l'absence d'erreurs runtime
+  sur les routes sanitize après chaque build.

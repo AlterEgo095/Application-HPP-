@@ -42,6 +42,23 @@ echo "[4/6] public/ → standalone/public"
 rm -rf "${DIST}/standalone/public"
 cp -r public "${DIST}/standalone/public"
 
+echo "[4b/6] Déps externalisées (closure jsdom/isomorphic-dompurify) → standalone/node_modules"
+# INC-8J-SEC-2bis : le file tracing de Turbopack copie ces paquets de façon PARTIELLE
+# (jsdom → require de lru-cache@ESM subpath absent du standalone → 500 sur les routes
+# sanitize : text-templates, emails, notes). Copie déterministe des paquets complets.
+for p in jsdom isomorphic-dompurify dompurify @exodus/bytes bcp-47 bcp-47-match character-entities \
+         data-urls decimal.js html-encoding-sniffer is-potential-custom-element-name lru-cache \
+         parse5 parse5-parser-stream saxes tough-cookie undici w3c-xmlserializer webidl-conversions \
+         whatwg-mimetype whatwg-url xml-name-validator; do
+  if [ -d "node_modules/$p" ]; then
+    rm -rf "${DIST}/standalone/node_modules/$p"
+    cp -a "node_modules/$p" "${DIST}/standalone/node_modules/$p"
+  fi
+done
+test -f "${DIST}/standalone/node_modules/lru-cache/dist/esm/node/index.min.js" \
+  || { echo "ERREUR: lru-cache incomplet après copie — ABANDON." >&2; exit 1; }
+echo "    closure jsdom copiée (lru-cache/esm OK)"
+
 echo "[5/6] Tarball (+ garde artefact : static/public obligatoires)"
 STATIC_COUNT="$(find "${DIST}/standalone/${BAKED}/static" -type f 2>/dev/null | wc -l)"
 [[ "${STATIC_COUNT}" -ge 50 ]] || { echo "ERREUR: static/ incomplet dans le standalone (${STATIC_COUNT} fichiers) — ABANDON." >&2; exit 1; }
@@ -49,7 +66,9 @@ STATIC_COUNT="$(find "${DIST}/standalone/${BAKED}/static" -type f 2>/dev/null | 
 echo "    garde artefact OK (static=${STATIC_COUNT} fichiers)"
 TS="$(date +%Y%m%d-%H%M%S)"
 TAR="hpp-${LABEL}-${TS}.tar.gz"
-tar -czf "${TAR}" -C "${DIST}/standalone" .
+# Exclusions : artefacts tar précédents et dossier dist/ (le standalone embarque une copie
+# du dossier projet — sans exclusion, chaque tarball contiendrait les précédents, x2 à chaque build).
+tar -czf "${TAR}" -C "${DIST}/standalone" --exclude='*.tar.gz' --exclude='./dist' .
 
 echo "[6/6] Empreinte (procès-verbal de déploiement)"
 ls -l "${TAR}"

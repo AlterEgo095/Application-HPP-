@@ -42,7 +42,11 @@ echo "[4/6] public/ → standalone/public"
 rm -rf "${DIST}/standalone/public"
 cp -r public "${DIST}/standalone/public"
 
-echo "[5/6] Tarball"
+echo "[5/6] Tarball (+ garde artefact : static/public obligatoires)"
+STATIC_COUNT="$(find "${DIST}/standalone/${BAKED}/static" -type f 2>/dev/null | wc -l)"
+[[ "${STATIC_COUNT}" -ge 50 ]] || { echo "ERREUR: static/ incomplet dans le standalone (${STATIC_COUNT} fichiers) — ABANDON." >&2; exit 1; }
+[[ -f "${DIST}/standalone/public/sw.js" ]] || { echo "ERREUR: public/sw.js absent du standalone — ABANDON." >&2; exit 1; }
+echo "    garde artefact OK (static=${STATIC_COUNT} fichiers)"
 TS="$(date +%Y%m%d-%H%M%S)"
 TAR="hpp-${LABEL}-${TS}.tar.gz"
 tar -czf "${TAR}" -C "${DIST}/standalone" .

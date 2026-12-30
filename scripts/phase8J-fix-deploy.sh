@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # phase8J-fix-deploy.sh — Correctif 8J : hpph.net/ = point d'entrée application (pas de vitrine)
-# Dérivé de phase8J-deploy.sh (même séquence, backups nommés *-8Jfix, smoke étendu 29 pts).
+# Dérivé de phase8J-deploy.sh (même séquence, backups nommés *-8Jfix, smoke étendu 31 pts).
 # (s'exécute SUR le VPS ; artefact standalone complet + node_modules + nodemailer)
 #
 # Usage :
@@ -45,8 +45,8 @@ warn() { echo "[deploy8Jfix] WARN $*"; }
 die()  { echo "[deploy8Jfix] ABORT : $*" >&2; exit 1; }
 smoke() {
   local n="$1" label="$2" fn="$3"
-  if "$fn"; then PASS=$((PASS+1)); ok "SMOKE $n/29 $label"
-  else FAIL=$((FAIL+1)); FAILED_POINTS="$FAILED_POINTS $n"; echo "[deploy8Jfix] FAIL SMOKE $n/29 $label"; fi
+  if "$fn"; then PASS=$((PASS+1)); ok "SMOKE $n/31 $label"
+  else FAIL=$((FAIL+1)); FAILED_POINTS="$FAILED_POINTS $n"; echo "[deploy8Jfix] FAIL SMOKE $n/31 $label"; fi
   return 0
 }
 
@@ -190,6 +190,17 @@ check_26() { local c; c="$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}
 check_27() { [[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Accept: application/json' "$BASE/api/gestion/clients")" == "401" ]]; }
 check_28() { [[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Accept: application/json' "$BASE/api/portail/me")" == "401" ]]; }
 check_29() { curl -sI "$BASE/gestion/dashboard" | grep -qi "cache-control:.*no-store" && curl -s "$BASE/sw.js" | grep -q "hpp-sw-v3"; }
+# --- Points 30-31 (INC-8J-SEC-2 : complétude des assets statiques référencés) ---
+check_30() {
+  local missing=0 a
+  while read -r a; do
+    [[ -z "$a" ]] && continue
+    local code; code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$BASE$a")"
+    [[ "$code" == "200" ]] || { missing=$((missing+1)); echo "  ASSET $code $a" >&2; }
+  done < <(curl -s "$BASE/" | grep -oE '/_next/static/(chunks|css|media)/[^" >]*\.(js|css|woff2?)' | sort -u)
+  [[ "$missing" -eq 0 ]]
+}
+check_31() { local a; a="$(curl -s "$BASE/" | grep -oE '/_next/static/media/[^"]*\.woff2' | head -1)"; [[ -n "$a" ]] || return 1; curl -sI --max-time 20 "$BASE$a" | head -1 | grep -q " 200"; }
 
 smoke 1  "health commit=phase8J"        check_1
 smoke 2  "health db=up"                 check_2
@@ -220,6 +231,8 @@ smoke 26 "/portail/home sans cookie → 307 /login" check_26
 smoke 27 "/api/gestion/clients sans cookie → 401" check_27
 smoke 28 "/api/portail/me sans cookie → 401" check_28
 smoke 29 "pages protégées no-store + sw.js v3" check_29
+smoke 30 "tous les assets référencés par / → 200" check_30
+smoke 31 "police Geist (woff2) → 200" check_31
 
 QR_SHA_AFTER="$(sha256sum "$QR_DB" | cut -d' ' -f1)"
 PDF_SHA_AFTER="$(sha256sum "$PDF_FILE" 2>/dev/null | cut -d' ' -f1 || true)"
@@ -227,7 +240,7 @@ PDF_SHA_AFTER="$(sha256sum "$PDF_FILE" 2>/dev/null | cut -d' ' -f1 || true)"
 # ---------- 5. BILAN ----------
 echo ""
 info "=== BILAN ==="
-info "SMOKE : $PASS/29 PASS · $FAIL FAIL ($FAILED_POINTS)"
+info "SMOKE : $PASS/31 PASS · $FAIL FAIL ($FAILED_POINTS)"
 info "QR scellé AVANT : $QR_SHA_BEFORE"
 info "QR scellé APRÈS : $QR_SHA_AFTER"
 [[ "$QR_SHA_AFTER" == "$QR_SEAL" ]] || warn "QR scellé MODIFIÉ !"
@@ -235,7 +248,7 @@ info "QR scellé APRÈS : $QR_SHA_AFTER"
 info "Rapport : $RPT"
 
 CRITICAL_FAIL=0
-for n in 1 2 3 4 9 16 18 19 20 21 22 23 24 25 26 27 28 29; do [[ " $FAILED_POINTS " == *" $n "* ]] && CRITICAL_FAIL=1; done
+for n in 1 2 3 4 9 16 18 19 20 21 22 23 24 25 26 27 28 29 30 31; do [[ " $FAILED_POINTS " == *" $n "* ]] && CRITICAL_FAIL=1; done
 if [[ $CRITICAL_FAIL -eq 1 ]]; then
   ROLLBACK_REASON="smoke critique échoué ($FAILED_POINTS)"
   rollback
@@ -262,5 +275,5 @@ cat > "$BACKUP_DIR/ROLLBACK_8J_FIX.md" <<EOF
   6) curl -s $BASE/api/health  # attendu phase8I
 EOF
 ok "procédure rollback écrite : $BACKUP_DIR/ROLLBACK_8J_FIX.md"
-echo "[deploy8Jfix] VERDICT : DÉPLOIEMENT phase8J-fix OK ($PASS/29 smoke)"
+echo "[deploy8Jfix] VERDICT : DÉPLOIEMENT phase8J-fix OK ($PASS/31 smoke)"
 exit 0

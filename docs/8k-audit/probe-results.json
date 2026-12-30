@@ -1,0 +1,114 @@
+{
+  "home-light": {
+    "url": "https://hpph.net/",
+    "finalUrl": "https://hpph.net/",
+    "status": 200,
+    "elapsedMs": 3953,
+    "nav": {
+      "ttfb": 305,
+      "domContentLoaded": 497,
+      "fcp": 424,
+      "jsBytes": 221443,
+      "cssBytes": 27552,
+      "jsCount": 16
+    },
+    "webvitals": {
+      "lcp": 592,
+      "cls": 0
+    },
+    "fonts": {
+      "bodyFamily": "ui-sans-serif, system-ui, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Se",
+      "geistLoaded": true,
+      "darkClass": false
+    },
+    "sw": {
+      "supported": true,
+      "registrations": 0
+    },
+    "consoleErrors": []
+  },
+  "home-dark": {
+    "url": "https://hpph.net/",
+    "finalUrl": "https://hpph.net/",
+    "status": 200,
+    "elapsedMs": 4420,
+    "nav": {
+      "ttfb": 677,
+      "domContentLoaded": 846,
+      "fcp": 772,
+      "jsBytes": 221443,
+      "cssBytes": 27552,
+      "jsCount": 16
+    },
+    "webvitals": {
+      "lcp": 948,
+      "cls": 0
+    },
+    "fonts": {
+      "bodyFamily": "ui-sans-serif, system-ui, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Se",
+      "geistLoaded": true,
+      "darkClass": true
+    },
+    "sw": {
+      "supported": true,
+      "registrations": 0
+    },
+    "consoleErrors": []
+  },
+  "login-dark": {
+    "url": "https://hpph.net/login?tab=client",
+    "finalUrl": "https://hpph.net/login?tab=client",
+    "status": 200,
+    "elapsedMs": 4609,
+    "nav": {
+      "ttfb": 1524,
+      "domContentLoaded": 2222,
+      "fcp": 2080,
+      "jsBytes": 186400,
+      "cssBytes": 27552,
+      "jsCount": 13
+    },
+    "webvitals": {
+      "lcp": 2080,
+      "cls": 0
+    },
+    "fonts": {
+      "bodyFamily": "ui-sans-serif, system-ui, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Se",
+      "geistLoaded": true,
+      "darkClass": true
+    },
+    "sw": {
+      "supported": true,
+      "registrations": 0
+    },
+    "consoleErrors": []
+  },
+  "gestion-no-session": {
+    "url": "https://hpph.net/gestion/dashboard",
+    "finalUrl": "https://hpph.net/login?next=%2Fgestion%2Fdashboard&scope=gestion",
+    "status": 200,
+    "elapsedMs": 3216,
+    "nav": {
+      "ttfb": 566,
+      "domContentLoaded": 761,
+      "fcp": 1068,
+      "jsBytes": 186400,
+      "cssBytes": 27552,
+      "jsCount": 13
+    },
+    "webvitals": {
+      "lcp": 1068,
+      "cls": 0
+    },
+    "fonts": {
+      "bodyFamily": "ui-sans-serif, system-ui, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Se",
+      "geistLoaded": true,
+      "darkClass": true
+    },
+    "sw": {
+      "supported": true,
+      "registrations": 0
+    },
+    "consoleErrors": []
+  }
+}

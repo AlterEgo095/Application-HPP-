@@ -1,7 +1,7 @@
 # PHASE 8K — BATCH 1 : PWA RÉELLE (P0-1 + P0-2) — RAPPORT CHIFFRÉ
 
-> **Statut : BATCH 1 TERMINÉ EN LOCAL — ⚠️ STOP : attente validation direction avant Batch 2 (IA).**
-> Prod actuelle : `phase8J` (fix2), **non modifiée** (déploiement prêt mais bloqué sur credentials — §7).
+> **Statut : BATCH 1 DÉPLOYÉ EN PROD le 2026-12-30 11:08 UTC — ⚠️ STOP : attente validation direction avant Batch 2 (IA).**
+> Prod actuelle : `phase8K-B1` — smoke 31/31, sondes prod 16/16 + 5/5, QR scellé intact (preuves §11).
 > Plan de référence : `docs/PHASE_8K_PLAN.md` · Audit : `docs/PHASE_8K_AUDIT_MOBILE_UX.md` · Tag backup : `backup-pre-8K-B1-20261230-0848` · Tag livrable : `phase8K-B1-20261230-1034`.
 
 ## 1. Périmètre réalisé (strictement Batch 1)
@@ -18,12 +18,12 @@
 
 | Mesure | AVANT (prod phase8J-fix2, sondé 2026-12-30) | APRÈS (local prod build `.next-prod`, sonde 16 checks) | APRÈS (prod, post-déploiement) |
 |---|---|---|---|
-| `/` | `registrations = 0` | **1** ✅ | à vérifier (§7, commande prête) |
-| `/login` | `registrations = 0` | **1** ✅ | idem |
-| `/gestion/dashboard` (307) | `registrations = 0` | **1** ✅ | idem |
-| `/portail/home` (307) | `registrations = 0` | **1** ✅ | idem |
+| `/` | `registrations = 0` | **1** ✅ | **1** ✅ (§11.5) |
+| `/login` | `registrations = 0` | **1** ✅ | **1** ✅ (§11.5) |
+| `/gestion/dashboard` (307) | `registrations = 0` | **1** ✅ | **1** ✅ (§11.5) |
+| `/portail/home` (307) | `registrations = 0` | **1** ✅ | **1** ✅ (§11.5) |
 | `/app` | 1 (seule route) | 1 ✅ | 1 |
-| SW servi | `hpp-sw-v3` | `hpp-sw-v4` activé ✅ | v4 après deploy (smoke 29) |
+| SW servi | `hpp-sw-v3` | `hpp-sw-v4` activé ✅ | **`hpp-sw-v4` en prod** ✅ (§11.4) |
 
 ## 3. `/offline` (P0-2)
 
@@ -58,7 +58,7 @@ Dump complet après navigation `/`, `/login`, `/gestion/dashboard`, `/portail/ho
 | **RBAC** | ✅ inchangé | `/gestion/*` 307 · `/portail/*` 307 · `/api/gestion/*` 401 · `/api/portail/*` 401 |
 | **sw-prod-check** | ✅ **5/5** | SW v4 actif, cache v3 résident purgé, login rendu sans session, 0 page privée/HTML hors shell, 0 erreur |
 | **Sonde B1** | ✅ **16/16** | `scripts/verify-8k-b1.js` (détail §2-§5) |
-| **Smoke 31** | ⏳ à exécuter au déploiement (script `phase8K-b1-deploy.sh`, smoke 29 mis à jour : `sw.js` **v4**) | local = build vérifié ; prod = §7 |
+| **Smoke 31** | ✅ **31/31 en prod** (script `phase8K-b1-deploy.sh`, §11.3) | verdict « DÉPLOIEMENT phase8K-B1 OK » |
 | **QR scellé** | ✅ intact | prod non touchée : sha256 live `qr.hpph.net` = `5f06f43c074b60e4…` (référence 8K audit) · scellé `20232949…16a3f6f3` |
 
 ### §6b — Analyse Playwright (transparence)
@@ -71,9 +71,9 @@ Suite complète locale (152 tests, 1 worker) : **71 passed · 40 failed · 1 fla
 
 **Commits intermédiaires (INC-8H-1)** : `0c0ac0f4` (P0-2 SW v4 + /offline) · `351246a4` (P0-1 enregistrement global + sondes) · `script deploy` commit · tag **`phase8K-B1-20261230-1034`** créé.
 
-⚠️ **Deux opérations bloquées par l'absence de credentials dans le sandbox** (aucune fuite : rien n'est loggé) :
-1. **`git push`** (origin HTTPS sans token) — à exécuter par la direction : `git push origin main --tags` (le push inclura aussi les 8 commits locaux 8K).
-2. **Déploiement VPS** (`VPS_PASS` non défini) — artefact prêt : `hpp-phase8K-B1-20261230-085920.tar.gz` (sha256 `c87a15c9…f5ff`, garde artefact OK, 142 statics). Séquence prête :
+✅ **Les deux opérations ont été exécutées le 2026-12-30** (credentials fournies via env var `GH_TOKEN` / `VPS_PASS`, jamais loggées ni commitées) — preuves chiffrées en §11 :
+1. **`git push`** — exécuté : `origin main` (`c98eb27d..c59a6e4e`) + tag `phase8K-B1-20261230-1034` (preuves §11.1).
+2. **Déploiement VPS** — exécuté avec l'artefact rebuild `hpp-phase8K-B1-20261230-110242.tar.gz` (sha `94eb372e…1d40e`, §11.2-11.3). Commandes historiques conservées pour trace (tarball 085920, sha `c87a15c9…f5ff`) :
 ```bash
 VPS_PASS='…' python3 deploy-vps/sftp_put.py hpp-phase8K-B1-20261230-085920.tar.gz /home/aenews/hpp-phase8K-B1-20261230-085920.tar.gz
 VPS_PASS='…' python3 deploy-vps/ssh_run.py "deploy-8KB1" <<'EOS'
@@ -108,7 +108,54 @@ curl -s -o /dev/null -w "%{http_code}\n" https://hpph.net/offline   # attendu 20
 
 ## 10. Verdict Batch 1
 
-**✅ Objectifs P0-1 + P0-2 atteints et démontrés en local prod build** (16/16 + 5/5), gates vertes (441/441, TSC 0, Lint 0, bundle ≤ 250, RBAC inchangé, QR intact), sécurité SW 8J préservée et testée, rollback prêt. **Reste opérationnel** : push git + déploiement VPS (credentials à fournir par la direction, commandes §7) puis re-vérifications prod (smoke 31 + sondes).
+**✅ Objectifs P0-1 + P0-2 atteints et démontrés en local prod build** (16/16 + 5/5), gates vertes (441/441, TSC 0, Lint 0, bundle ≤ 250, RBAC inchangé, QR intact), sécurité SW 8J préservée et testée, rollback prêt. **Push git + déploiement prod exécutés le 2026-12-30** (§11) : smoke 31/31, sondes prod 16/16 + 5/5, migration réelle v3→v4 vérifiée, QR scellé intact, rollback VPS prêt.
+
+## 11. Déploiement prod (2026-12-30 11:08 UTC) — preuves chiffrées
+
+### 11.1 ACTION 1 — Git push (priorité absolue, exécuté AVANT le déploiement)
+- `git push origin main` : `c98eb27d..c59a6e4e` (4 commits 8K-B1 + 7 commits audit 8K poussés)
+- `git push origin phase8K-B1-20261230-1034` : tag créé sur GitHub
+- Vérification `git ls-remote origin` : `main` = `c59a6e4e` · tag = `f1c7b2a9` — **identiques au local** (commits sécurisés contre recyclage sandbox)
+
+### 11.2 Artefact (rebuild scellé, traçabilité)
+- Le tarball d'origine `hpp-phase8K-B1-20261230-085920.tar.gz` (sha `c87a15c9…f5ff`) n'était **plus présent dans le sandbox** au recyclage (`*.tar.gz` + `.next-prod/` gitignorés) → **rebuild depuis le tag `phase8K-B1-20261230-1034`** (HEAD `c59a6e4e` = commit rapport only, code strictement identique au tag).
+- Nouveau tarball `hpp-phase8K-B1-20261230-110242.tar.gz` — **sha256 `94eb372e6651e28b2b4eccf316edc553662e229ae071e60c2b3bd5916511d40e`** (le mtime embarqué dans gzip rend l'ancien sha non reproductible ; le contenu est vérifié équivalent ci-dessous).
+- Garde artefact : **142 statics** · `public/sw.js` = `hpp-sw-v4` + `allSettled`×2 + `isPrivatePath`×2 · `offline.html` prerendered (« Vous êtes hors ligne »).
+- Upload SFTP : 111 939 068 octets → sha256 recalculé **sur le VPS identique** (vérifié par le pré-vol du script deploy).
+
+### 11.3 Déploiement (script `phase8K-b1-deploy.sh` — dérivé 8J fix2)
+- **Pré-vol** : binaires OK · disque 23 GB ≥ 5 · health pré = `phase8J` · QR scellé AVANT = `20232949…16a3f6f3` · error.log = 0 ligne · standalone actuel présent.
+- **Backup T0** : DB `custom.db-pre-phase8KB1-20261230T110832Z` (`PRAGMA integrity_check` = ok) + standalone pré-B1 `hpp-standalone-pre8KB1-20261230T110832Z` (mv instantané).
+- **Swap** : extraction 310 MB → `server.js` présent → sibling swap → patch `HPP_COMMIT: 'phase8K-B1'` ecosystem → `pm2 restart --update-env` (**3/3 secrets rechargés**, jamais affichés) → `pm2 save`.
+- Health post-swap : `phase8K-B1`.
+- **SMOKE : 31/31 PASS · 0 FAIL** — verdict « **DÉPLOIEMENT phase8K-B1 OK** » · rapport VPS : `/opt/HPP-APP/logs/phase8KB1-20261230T110832Z`.
+
+### 11.4 État AVANT → APRÈS (prod live hpph.net)
+
+| Mesure | AVANT (sondé 11:01 UTC) | APRÈS (11:08+ UTC) |
+|---|---|---|
+| health commit | `phase8J` | **`phase8K-B1`** |
+| `/offline` | **404** (P0-2) | **200** (interne + externe) |
+| SW servi (`curl /sw.js`) | `hpp-sw-v3` | **`hpp-sw-v4`** |
+| Registrations SW `/` · `/login` · `/gestion/dashboard` · `/portail/home` | 0 · 0 · 0 · 0 (P0-1) | **1 · 1 · 1 · 1** |
+| Cache SW après navigation | SW inactif | shell 4 entrées (`/offline`, manifest, 2 icônes) + assets `/_next/static/**` — **0 page privée, 0 HTML hors shell** |
+| Mode avion → navigation `/` et `/gestion/dashboard` | page d'erreur navigateur | **shell `/offline` servi du cache** |
+| Retour en ligne → `/gestion/dashboard` | — | **login rendu (307 serveur réappliquée), 0 contenu admin** |
+| Logout | — | purge totale + re-précache shell public (0 donnée résiduelle, `/offline` re-dispo hors ligne) |
+| RBAC | 307 `/gestion/*`, `/portail/*` · 401 `/api/*` | **inchangés** (smoke 25-28) + `cache-control: private, no-store` (§smoke 29) |
+| QR scellé | `20232949…16a3f6f3` | **identique** (avant = après) |
+| error.log | 0 ligne | **0 ligne** (0 nouvelle erreur) |
+| PM2 | hpp-app online 3h | **online, 0 unstable restart, hpp-qr/hpp-app-staging intacts (uptime 6D)** |
+
+### 11.5 Sondes navigateur sur prod (équivalent DevTools)
+- `node scripts/sw-prod-check.js https://hpph.net` → **5/5** — dont **migration réelle v3 résident → v4 purgé à l'activation** testée sur la prod, 0 page privée/HTML hors shell, login rendu sans session, 0 erreur de page.
+- `node scripts/verify-8k-b1.js https://hpph.net docs/8k-b1-prod` → **16/16** (détail §11.4).
+- Captures prod : `docs/8k-b1-prod/b1-offline-200.png` · `docs/8k-b1-prod/b1-avion-gestion-offline.png`.
+
+### 11.6 Rollback prêt
+- **VPS** : `/opt/backups/hpp/ROLLBACK_8J_FIX.md` — DB backup + standalone pré-B1, procédure 6 étapes, health attendu `phase8J`.
+- **Code** : `git revert 351246a4 0c0ac0f4` (+ commit script) — 0 migration.
+- **SW chez les utilisateurs** : repasser `VERSION='hpp-sw-v3'` → l'activation purge `hpp-sw-v4` (mécanisme testé dans les deux sens, y compris en prod réelle lors de cette migration v3→v4).
 
 ---
 **⚠️ STOP — attente validation direction avant Batch 2 (IA : react-markdown + SSE).** Aucune autre modification effectuée.

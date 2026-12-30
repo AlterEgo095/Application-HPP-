@@ -299,3 +299,17 @@ Smoke post-fix : hpph.net 200, qr.hpph.net 200, hpp-qr 0 restart, sha256 DB QR i
   monitor `https://hpph.net/sw.js` (statique critique, no-cache) — à appliquer
   à l'activation Telegram (B-3). Sentry (B-1) n'aurait pas attrapé celui-là
   (erreur de chargement ressource, pas exception serveur).
+
+## INC-8J-SEC-1 — Page admin resservie depuis le cache du service worker après déconnexion
+
+- **Date** : 2026-12-30 · **Sévérité** : élevée (confidentialité, appareil partagé) · **Statut** : résolu (prod).
+- **Symptôme** : `https://hpph.net/gestion/dashboard` affiché avec « 200 OK » sans session, sur un
+  navigateur ayant servi une session staff.
+- **Diagnostic** : serveur intouché (307/401 sur 30+ variantes curl, middleware/RBAC inchangés) ;
+  `sw.js` v2 mettait en cache navigations HTML + RSC des pages privées sans purge à la déconnexion
+  (preuve : `scripts/sw-rsc-cache-experiment.js` — v2 `fromSW=true` 200 / v3 307).
+- **Correctif** : SW v3 (0 cache page privée, purge logout, bump), gardes session dans les layouts,
+  `no-store` sur les pages protégées — commit `cfd41d47`, déployé 00:44 UTC, smoke 29/29.
+- **Leçon** : un audit d'auth doit inclure les **caches clients** (service worker, HTTP cache,
+  IndexedDB) et pas seulement les réponses serveur ; toute stratégie de cache doit exclure par
+  défaut les espaces authentifiés.

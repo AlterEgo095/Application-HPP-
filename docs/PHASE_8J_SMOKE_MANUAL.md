@@ -110,3 +110,13 @@ local (dev + sessions réelles) : `scripts/verify-entry-8j.js` (**22/22**). Rapp
 16 404 custom · 17 favicon · 18 QR scellé · 19 error.log stable · 20 hpp-app online ·
 **21 cartes → `/login?tab=`** · **22 lien qr.hpph.net (noopener)** · **23 `/login?tab=staff` présélectionné** ·
 **24 `/login?tab=client` présélectionné**. Rollback : `/opt/backups/hpp/ROLLBACK_8J_FIX.md`.
+
+---
+
+# 8J-SÉCURITÉ — AUTHENTIFICATION (2026-12-30 00:44 UTC)
+
+Smoke de déploiement **29/29** (20 + 4 landing + 5 sécurité : `/gestion/dashboard` et `/portail/home`
+sans cookie → 307 `/login` ; `/api/gestion/clients` et `/api/portail/me` → 401 ; pages protégées
+`Cache-Control: no-store` + `sw.js` = `hpp-sw-v3`). Preuves curl prod avant/après, matrice 45 checks
+(anonyme, client↔staff, expirée, révoquée, désactivée, service worker) et rapport :
+`PHASE_8J_SECURITY_AUTH_REPORT.md`. QR scellé et qr.hpph.net inchangés.

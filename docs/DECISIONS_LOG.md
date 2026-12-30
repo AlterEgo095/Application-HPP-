@@ -535,3 +535,26 @@ lien vers `/login` (constat direction : 0 occurrence « connexion/se connecter �
   (plugin v7 ; patterns « mounted » next-themes et init async dans les effets, assumés).
 - Retirés du versionnage : storageStates `tests-e2e/.auth/*`, mot de passe VPS en dur dans deux
   scripts (désormais `VPS_PASS` via env). `.gitignore` durci, `.env.example` ajouté, `README.md`.
+
+## D-P8J-8 — Sécurité : pages privées jamais servies depuis un cache client ; garde session serveur
+
+**Date** : 2026-12-30 (alerte « /gestion/dashboard 200 sans cookie »)
+
+**Constat** : côté serveur rien à reproduire (middleware intact : 307 pages / 401 API sur 30+
+variantes curl). La cause était le **service worker v2** (PWA `/app`) : mise en cache des
+navigations HTML et des payloads RSC des pages privées, aucune purge à la déconnexion → une page
+staff était resservie (200) depuis le cache du navigateur sans session.
+
+**Décisions** :
+- `public/sw.js` v3 : **zéro cache** pour toute page (navigate) et tout chemin `/gestion`, `/portail`,
+  `/api/gestion` ; cache limité aux assets statiques et aux GET JSON `/api/portail` (hors-ligne D19) ;
+  déconnexion → purge de tous les caches ; bump de version → purge des caches v2 sur les appareils.
+- Défense en profondeur : les layouts `/gestion` et `/portail` revalident la session **en DB**
+  (tokenVersion, isActive, rôle) côté serveur → 307 même si le JWT edge est encore valide.
+- `Cache-Control: private, no-store` sur toute page protégée et toute réponse d'auth 401/403.
+- Smoke de déploiement étendu à 29 points (307/401 sans cookie, no-store, sw.js v3).
+
+**Validation** : `verify-auth-8j.js` 45/45 (build identique, sessions réelles : anonyme, client↔staff,
+expirée, révoquée, désactivée, SW), prod 14/14 + 5/5, Vitest 441/441, Playwright 36/36, QR scellé
+intact. Commit `cfd41d47` · tag `phase8J-security-auth` · déployé 2026-12-30 00:44 UTC (29/29).
+Rapport : `PHASE_8J_SECURITY_AUTH_REPORT.md`.

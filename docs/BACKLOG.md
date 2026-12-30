@@ -98,3 +98,17 @@ si oui, rotation + chargement via env.
 ## 8K-9 — Playwright : config `use.baseURL` vs `projects[0].use`
 `global-setup.ts` lit `baseURL` dans `projects[0].use` (hérité du `use` racine) — fragile entre
 versions ; lire `config.use.baseURL` avec repli.
+
+## 8K-10 — Déconnexion et JWT d'accès (2 h)
+Une déconnexion simple révoque refresh + cookies mais pas le JWT d'accès (`ACCESS_TTL_S = 7200`) ;
+seule la déconnexion globale incrémente `tokenVersion`. Sans cookie le navigateur ne l'envoie plus,
+mais un JWT volé reste valable jusqu'à expiration. Options : incrémenter `tokenVersion` à chaque
+déconnexion (coût : une requête DB) et/ou réduire le TTL à 15-30 min avec rotation refresh.
+
+## 8K-11 — Cache IndexedDB hors-ligne et déconnexion
+Le mode hors-ligne (D19) conserve des données API portail en IndexedDB (~24 h). Prévoir la purge
+de ce cache (et de la file d'attente hors-ligne) sur `/api/auth/*/logout`, comme pour le SW v3.
+
+## 8K-12 — `middleware.ts` → `proxy.ts` (Next 16)
+La convention `middleware` est dépréciée (avertissement au build) mais fonctionne en production.
+Migration à faire avec la suite complète (36 e2e + 45 checks auth) — ne pas toucher en urgence.

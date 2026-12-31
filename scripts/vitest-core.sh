@@ -8,7 +8,7 @@ FILES=(
   audit-viewer auth claims-messages client-merge commerce company-settings csv dedupe
   documents followup format hardening message-attachments notes offline pipeline-transitions
   preview-scope profile-security push-wiring push rate-limit rbac reports sequence shipments
-  staff system tags timeline webauthn
+  staff system tags timeline webauthn ai-assistant-8k-b2
 )
 paths=(); for f in "${FILES[@]}"; do paths+=("tests-unit/$f.test.ts"); done
 exec npx vitest run "${paths[@]}" "$@"

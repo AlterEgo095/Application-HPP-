@@ -21,7 +21,7 @@
  *   l'hallucination « € ») et prompt système en `role:'system'`.
  */
 import { db } from '@/lib/db'
-import { completeLlm, currentLlmProviderName } from '@/lib/hpp-llm-provider'
+import { completeLlm, currentLlmProviderName, streamLlm, type LlmMessage } from '@/lib/hpp-llm-provider'
 
 // ---------- Contexte (whitelist numérique) ----------
 
@@ -187,6 +187,26 @@ export interface ChatResult {
 
 const truncate = (s: string, max: number) => (s.length > max ? s.slice(0, max) : s)
 
+/** History sanitizée : rôles valides, max 10 tours, contenu tronqué 1000. */
+function sanitizeHistory(history?: ChatTurn[]): LlmMessage[] {
+  return (history ?? [])
+    .filter((h) => (h.role === 'user' || h.role === 'assistant') && typeof h.content === 'string' && h.content.trim())
+    .slice(-10)
+    .map((h) => ({ role: h.role, content: truncate(h.content.trim(), 1000) }))
+}
+
+/** Messages LLM — prompt système + contexte whitelist numérique + history + question. */
+function buildLlmMessages(message: string, context: AssistantContext, history: LlmMessage[]): LlmMessage[] {
+  // Whitelist 0 PII : devise explicite (audit 8I) + agrégats numériques + noms.
+  const contextPayload = JSON.stringify({ currency: 'USD', stats: context.stats, topClients: context.topClients, scope: context.scope })
+  return [
+    { role: 'system', content: SYSTEM_PROMPT },
+    { role: 'system', content: `Contexte agrégé (JSON, numérique uniquement, devise USD) : ${contextPayload}` },
+    ...history,
+    { role: 'user', content: truncate(message.trim(), 1000) },
+  ]
+}
+
 /** Fallback rule-based — basé STRICTEMENT sur les stats du contexte. */
 export function ruleBasedFallback(message: string, context: AssistantContext): ChatResult {
   const s = context.stats
@@ -230,21 +250,8 @@ export async function chatAssistant(message: string, context: AssistantContext, 
     if (!currentLlmProviderName()) {
       throw new Error('HPP_LLM_PROVIDER non configuré — fallback rule-based')
     }
-    const history = (options.history ?? [])
-      .filter((h) => (h.role === 'user' || h.role === 'assistant') && typeof h.content === 'string' && h.content.trim())
-      .slice(-10)
-      .map((h) => ({ role: h.role, content: truncate(h.content.trim(), 1000) }))
-    // Whitelist 0 PII : devise explicite (audit 8I) + agrégats numériques + noms.
-    const contextPayload = JSON.stringify({ currency: 'USD', stats: context.stats, topClients: context.topClients, scope: context.scope })
-    const completion = await completeLlm(
-      [
-        { role: 'system', content: SYSTEM_PROMPT },
-        { role: 'system', content: `Contexte agrégé (JSON, numérique uniquement, devise USD) : ${contextPayload}` },
-        ...history,
-        { role: 'user', content: truncate(message.trim(), 1000) },
-      ],
-      { timeoutMs },
-    )
+    const history = sanitizeHistory(options.history)
+    const completion = await completeLlm(buildLlmMessages(message, context, history), { timeoutMs })
     const durationMs = Date.now() - startedAt
     console.log(`[hpp-ai-assistant] LLM ok provider=${completion.provider} model=${completion.model} ${durationMs}ms (tokens in=${completion.tokensIn} out=${completion.tokensOut})`)
     return {
@@ -258,6 +265,55 @@ export async function chatAssistant(message: string, context: AssistantContext, 
     }
   } catch (e) {
     console.error('[hpp-ai-assistant] LLM indisponible → fallback rule-based', e instanceof Error ? e.message : e)
+    return ruleBasedFallback(message, context)
+  }
+}
+
+// ---------- Phase 8K-B2 — streaming (P0-3.b) ----------
+
+export interface StreamChatOptions extends ChatOptions {
+  /** Appelé pour chaque delta émis par le provider (hors blocs <think>). */
+  onToken: (delta: string) => void
+}
+
+/**
+ * Chat assistant en STREAMING — mêmes règles que chatAssistant (kill switch
+ * HPP_AI_ASSISTANT, provider dispatch, history sanitizée, whitelist 0 PII,
+ * timeout 15 s) mais les deltas sont émis au fil de l'eau via onToken. Toute
+ * erreur (provider non configuré, HTTP ≠ 200, timeout, flux interrompu, vide)
+ * → retour du fallback rule-based COMPLET (fallbackUsed=true) : la réponse
+ * est toujours disponible, la route la pousse en événement `fallback`.
+ */
+export async function streamChatAssistant(message: string, context: AssistantContext, options: StreamChatOptions): Promise<ChatResult> {
+  const suggestions = [...ASSISTANT_SUGGESTIONS]
+  if (process.env.HPP_AI_ASSISTANT === 'off') {
+    console.log('[hpp-ai-assistant] kill switch actif (HPP_AI_ASSISTANT=off) → fallback')
+    return ruleBasedFallback(message, context)
+  }
+  const timeoutMs = options.timeoutMs ?? 15_000
+  const startedAt = Date.now()
+  try {
+    if (!currentLlmProviderName()) {
+      throw new Error('HPP_LLM_PROVIDER non configuré — fallback rule-based')
+    }
+    const history = sanitizeHistory(options.history)
+    const completion = await streamLlm(buildLlmMessages(message, context, history), {
+      timeoutMs,
+      onToken: options.onToken,
+    })
+    const durationMs = Date.now() - startedAt
+    console.log(`[hpp-ai-assistant] LLM stream ok provider=${completion.provider} model=${completion.model} ${durationMs}ms`)
+    return {
+      response: completion.content,
+      suggestions,
+      fallbackUsed: false,
+      iaAvailable: true,
+      durationMs,
+      provider: completion.provider,
+      model: completion.model,
+    }
+  } catch (e) {
+    console.error('[hpp-ai-assistant] LLM stream indisponible → fallback rule-based', e instanceof Error ? e.message : e)
     return ruleBasedFallback(message, context)
   }
 }
